@@ -10,3 +10,4 @@ __pycache__/
 *.pyc
 /ml/models/
 .DS_Store
+/web/public/maplibre/

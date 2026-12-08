@@ -113,6 +113,9 @@ func TestWholeTripAndInvalidTransitions(t *testing.T) {
 	expect(t, "browser cannot offer", do(driver, trip, "offer"), 404)
 	expect(t, "offer", system(t, server, testToken, trip, "offer", driverID), 200)
 	expect(t, "second offer", system(t, server, testToken, trip, "offer", otherID), 409)
+	if _, seen := passenger.call("GET", "/trips/"+trip, nil); seen["driver"] != nil {
+		t.Fatal("driver shown before accepting")
+	}
 	expect(t, "other driver accepts", do(other, trip, "accept"), 404)
 	expect(t, "start before accept", do(driver, trip, "start"), 409)
 	expect(t, "rider cannot accept", do(passenger, trip, "accept"), 403)
@@ -138,6 +141,9 @@ func TestWholeTripAndInvalidTransitions(t *testing.T) {
 		if _, list := c.call("GET", "/trips", nil); len(list["trips"].([]any)) != 0 {
 			t.Fatalf("%s listed someone else's trip", name)
 		}
+	}
+	if shown, _ := seen["driver"].(map[string]any); shown["plate"] == nil || shown["name"] == nil {
+		t.Fatalf("assigned driver missing: %v", seen["driver"])
 	}
 	if created, _ := seen["createdAt"].(string); !strings.HasSuffix(created, "Z") {
 		t.Fatalf("time not UTC: %q", created)

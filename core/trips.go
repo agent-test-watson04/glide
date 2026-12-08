@@ -46,11 +46,18 @@ var transitions = map[string]transition{
 	"cancel": {[]string{"requested", "offered", "accepted", "arriving"}, "cancelled"},
 }
 
+type assigned struct {
+	Name  string `json:"name"`
+	Model string `json:"model"`
+	Plate string `json:"plate"`
+}
+
 type trip struct {
 	ID             string     `json:"id"`
 	Status         string     `json:"status"`
 	RiderID        string     `json:"riderId"`
 	DriverID       string     `json:"driverId,omitempty"`
+	Driver         *assigned  `json:"driver,omitempty"` // shown once the driver has accepted
 	Pickup         point      `json:"pickup"`
 	Dropoff        point      `json:"dropoff"`
 	DistanceMeters int        `json:"distanceMeters"`
@@ -63,14 +70,21 @@ type trip struct {
 
 const selectTrip = `SELECT t.id, t.status, t.rider_id, coalesce(t.driver_id::text,''),
 	q.pickup_lat, q.pickup_lon, q.pickup_name, q.dropoff_lat, q.dropoff_lon, q.dropoff_name,
-	q.distance_m, q.duration_s, q.fare, p.trip_id IS NOT NULL, t.offer_expires_at, t.created_at
-	FROM trips t JOIN quotes q ON q.id = t.quote_id LEFT JOIN payments p ON p.trip_id = t.id`
+	q.distance_m, q.duration_s, q.fare, p.trip_id IS NOT NULL, t.offer_expires_at, t.created_at,
+	coalesce(u.name,''), coalesce(d.vehicle,''), coalesce(d.plate,'')
+	FROM trips t JOIN quotes q ON q.id = t.quote_id LEFT JOIN payments p ON p.trip_id = t.id
+	LEFT JOIN users u ON u.id = t.driver_id LEFT JOIN drivers d ON d.user_id = t.driver_id`
 
 func scanTrip(row pgx.Row) (trip, error) {
 	var t trip
+	var driver assigned
 	err := row.Scan(&t.ID, &t.Status, &t.RiderID, &t.DriverID,
 		&t.Pickup.Lat, &t.Pickup.Lon, &t.Pickup.Name, &t.Dropoff.Lat, &t.Dropoff.Lon, &t.Dropoff.Name,
-		&t.DistanceMeters, &t.Duration, &t.Fare, &t.Paid, &t.OfferExpiresAt, &t.CreatedAt)
+		&t.DistanceMeters, &t.Duration, &t.Fare, &t.Paid, &t.OfferExpiresAt, &t.CreatedAt,
+		&driver.Name, &driver.Model, &driver.Plate)
+	if driver.Name != "" && slices.Contains([]string{"accepted", "arriving", "in_progress", "completed"}, t.Status) {
+		t.Driver = &driver
+	}
 	t.CreatedAt = t.CreatedAt.UTC()
 	if t.OfferExpiresAt != nil {
 		*t.OfferExpiresAt = t.OfferExpiresAt.UTC()

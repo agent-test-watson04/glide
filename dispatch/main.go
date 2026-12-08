@@ -31,8 +31,9 @@ func main() {
 		log.Fatal(err)
 	}
 	fleet := &drivers{cache}
+	core := newCoreClient("http://127.0.0.1:"+httpx.Env("CORE_PORT"), httpx.Env("INTERNAL_TOKEN"))
 	matcher := &matcher{
-		core:   newCoreClient("http://127.0.0.1:"+httpx.Env("CORE_PORT"), httpx.Env("INTERNAL_TOKEN")),
+		core:   core,
 		fleet:  fleet,
 		roads:  roads,
 		giveUp: duration("MATCH_TIMEOUT", 2*time.Minute),
@@ -43,6 +44,8 @@ func main() {
 	mux := http.NewServeMux()
 	mapRoutes(mux, roads)
 	fleet.routes(mux, signer)
+	live := &live{core: core, roads: roads, locate: fleet.position, every: time.Second}
+	live.routes(mux, signer)
 	mux.HandleFunc("GET /health", httpx.Health(func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
 	if err := httpx.Serve(httpx.Env("DISPATCH_PORT"), mux); err != nil {
 		log.Fatal(err)

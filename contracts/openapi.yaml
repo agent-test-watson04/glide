@@ -59,7 +59,7 @@ paths:
       summary: "core (rider): book a quote. Repeating it returns the same trip"
       requestBody: { description: "{ quoteId }" }
       responses:
-        "201": { description: "Trip {id, status, riderId, driverId?, pickup, dropoff, distanceMeters, durationSeconds, fare, paid, offerExpiresAt?, createdAt}" }
+        "201": { description: "Trip {id, status, riderId, driverId?, pickup, dropoff, distanceMeters, durationSeconds, fare, paid, offerExpiresAt?, createdAt, driver?: {name, model, plate}}" }
         "200": { description: Trip already booked from this quote }
         "404": { description: quote_not_found }
         "409": { description: "quote_expired, trip_already_active" }
@@ -99,3 +99,13 @@ paths:
       summary: "core, for dispatch only: trips waiting for a driver, and busy drivers"
       responses:
         "200": { description: "{ trips: [{id, status, pickup, driverId?, offerExpired, ageSeconds, tried[]}], busyDrivers: [] }" }
+  /trips/{id}/live:
+    get:
+      summary: "dispatch: server-sent events each second until the trip ends; rider or driver of the trip"
+      responses:
+        "200": { description: "data: { trip: Trip, driver?: {lat, lon}, etaSeconds?, path?: [{lat, lon}] }" }
+        "404": { description: trip_not_found }
+  /drivers/near:
+    get:
+      summary: "dispatch (rider): positions of cars near ?at=lat,lon, without identities"
+      responses: { "200": { description: "{ cars: [{lat, lon}] }" } }

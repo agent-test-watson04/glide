@@ -2,11 +2,15 @@
   "name": "glide-web",
   "private": true,
   "scripts": {
+    "copy-map-worker": "node scripts/copy-map-worker.mjs",
+    "predev": "npm run copy-map-worker",
     "dev": "next dev",
+    "prebuild": "npm run copy-map-worker",
     "build": "next build",
     "start": "next start"
   },
   "dependencies": {
+    "maplibre-gl": "^6.21.0",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
