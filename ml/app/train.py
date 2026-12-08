@@ -9,7 +9,7 @@ from pathlib import Path
 
 import joblib
 
-from app import suggest
+from app import demand, suggest
 from app.eta import Ride, train
 
 
@@ -48,6 +48,15 @@ def main() -> None:
         sys.exit("Suggestions do not beat most popular; not saving them.")
     joblib.dump(model, out / "suggest.joblib")
     (out / "suggest.json").write_text(json.dumps(metrics, indent=2))
+
+    model, metrics = demand.train()
+    print("Requests per area, next 15 minutes, average miss on later weeks: "
+          f"same time last week {metrics['lastWeekError']:.2f}, past average {metrics['pastAverageError']:.2f}, "
+          f"model {metrics['modelError']:.2f} ({metrics['testForecasts']} forecasts)")
+    if metrics["modelError"] >= min(metrics["lastWeekError"], metrics["pastAverageError"]):
+        sys.exit("The demand forecast does not beat the baselines; not saving it.")
+    joblib.dump(model, out / "demand.joblib")
+    (out / "demand.json").write_text(json.dumps(metrics, indent=2))
 
 
 if __name__ == "__main__":

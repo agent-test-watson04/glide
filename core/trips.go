@@ -111,6 +111,7 @@ func (s *trips) routes(mux *http.ServeMux) {
 		mux.HandleFunc("POST /trips/{id}/"+action, driver(s.act(action)))
 	}
 	mux.HandleFunc("GET /internal/open-trips", s.internal(s.open))
+	mux.HandleFunc("GET /internal/recent-pickups", s.internal(s.recentPickups))
 	for _, action := range []string{"offer", "expire", "no-drivers"} {
 		mux.HandleFunc("POST /internal/trips/{id}/"+action, s.internal(s.system(action)))
 	}

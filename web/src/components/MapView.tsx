@@ -3,7 +3,7 @@
 import { type GeoJSONSource, LngLatBounds, Map, Marker, setWorkerUrl } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { useEffect, useRef, useState } from 'react';
-import type { Point } from '../lib/api';
+import type { Cell, Point } from '../lib/api';
 
 setWorkerUrl('/maplibre/maplibre-gl-worker.mjs');
 
@@ -14,6 +14,8 @@ export type MapProps = {
   car?: Point;
   nearby: Point[];
   path: Point[];
+  /** Expected ride requests by area, shaded under the roads. */
+  heat?: Cell[];
   /** The view re-frames when this changes, not every time the car moves. */
   focus: string;
   onPick?: (point: Point) => void;
@@ -22,6 +24,19 @@ export type MapProps = {
 // Roads get thicker as you zoom in.
 const widen = (far: number, near: number): ['interpolate', ['linear'], ['zoom'], number, number, number, number] =>
   ['interpolate', ['linear'], ['zoom'], 13, far, 16, near];
+
+// This many requests in 15 minutes, or more, is the darkest shade.
+const BUSIEST = 10;
+const noHeat: Cell[] = [];
+
+const areas = (cells: Cell[]) => ({
+  type: 'FeatureCollection' as const,
+  features: cells.map((c) => ({
+    type: 'Feature' as const,
+    properties: { strength: Math.min(c.expected / BUSIEST, 1) },
+    geometry: { type: 'Polygon' as const, coordinates: [[[c.west, c.south], [c.east, c.south], [c.east, c.north], [c.west, c.north], [c.west, c.south]]] },
+  })),
+});
 
 const line = (paths: Point[][]) => ({
   type: 'Feature' as const,
@@ -35,7 +50,7 @@ function marker(map: Map, className: string, at: Point) {
   return new Marker({ element }).setLngLat([at.lon, at.lat]).addTo(map);
 }
 
-export default function MapView({ roads, pickup, dropoff, car, nearby, path, focus, onPick }: MapProps) {
+export default function MapView({ roads, pickup, dropoff, car, nearby, path, focus, onPick, heat = noHeat }: MapProps) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<Map>(null);
   const pick = useRef(onPick);
@@ -54,6 +69,11 @@ export default function MapView({ roads, pickup, dropoff, car, nearby, path, foc
     created.on('load', () => {
       created.addSource('roads', { type: 'geojson', data: line([]) });
       created.addSource('route', { type: 'geojson', data: line([]) });
+      created.addSource('demand', { type: 'geojson', data: areas([]) });
+      created.addLayer({
+        id: 'demand', type: 'fill', source: 'demand',
+        paint: { 'fill-color': '#ff6a00', 'fill-opacity': ['*', ['get', 'strength'], 0.6], 'fill-outline-color': '#ffffff' },
+      });
       // A darker edge under each road keeps the streets readable on the pale background.
       created.addLayer({ id: 'road-edges', type: 'line', source: 'roads', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#b9bdb4', 'line-width': widen(2.5, 9) } });
       created.addLayer({ id: 'roads', type: 'line', source: 'roads', layout: { 'line-cap': 'round' }, paint: { 'line-color': '#ffffff', 'line-width': widen(1.5, 7) } });
@@ -76,7 +96,20 @@ export default function MapView({ roads, pickup, dropoff, car, nearby, path, foc
   }, [ready, path]);
 
   useEffect(() => {
-    const points = [pickup, dropoff, car, ...path].filter((p): p is Point => !!p);
+    if (!ready) return;
+    map.current!.getSource<GeoJSONSource>('demand')!.setData(areas(heat));
+    // Numbers on the three busiest areas, so the shading can be read.
+    const labels = [...heat].sort((a, b) => b.expected - a.expected).slice(0, 3).filter((c) => c.expected >= 1).map((c) => {
+      const label = marker(map.current!, 'demand-label', { lat: (c.south + c.north) / 2, lon: (c.west + c.east) / 2 });
+      label.getElement().textContent = `~${Math.round(c.expected)}`;
+      return label;
+    });
+    return () => labels.forEach((l) => l.remove());
+  }, [ready, heat]);
+
+  useEffect(() => {
+    const corners = heat.flatMap((c) => [{ lat: c.south, lon: c.west }, { lat: c.north, lon: c.east }]);
+    const points = [pickup, dropoff, car, ...path, ...corners].filter((p): p is Point => !!p);
     if (!ready || points.length === 0) return;
     const bounds = new LngLatBounds();
     for (const p of points) bounds.extend([p.lon, p.lat]);

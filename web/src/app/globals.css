@@ -34,6 +34,8 @@ input:focus { outline: none; border-color: #111; background: #fff; }
 .suggestions button { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 4px; border: 0; border-bottom: 1px solid #eee; background: none; text-align: left; }
 .suggestions button:hover { background: #f6f6f6; }
 .suggestions span { color: #666; font-size: 13px; }
+.swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; background: #ff6a0099; vertical-align: -1px; }
+.demand-label { font-weight: 700; font-size: 13px; background: #fff; border-radius: 10px; padding: 2px 8px; box-shadow: 0 1px 4px #0004; pointer-events: none; }
 .choices { display: flex; gap: 8px; }
 .quote { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 2px solid #111; border-radius: 10px; padding: 14px; margin: 12px 0; }
 .quote div { display: flex; flex-direction: column; }

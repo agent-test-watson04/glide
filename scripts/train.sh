@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generates past rides in the simulated city and trains the ETA and suggestion models.
+# Generates past rides in the simulated city and trains the ETA, suggestion and demand models.
 set -euo pipefail
 . "$(dirname "$0")/lib.sh"
 cd "$ROOT"

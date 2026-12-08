@@ -53,3 +53,31 @@ func (s *trips) open(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.JSON(w, http.StatusOK, map[string]any{"trips": waiting, "busyDrivers": busy})
 }
+
+// recentPickups lists where rides were requested in the last hour, for the demand forecast.
+// Only the place and age: nothing about who asked.
+func (s *trips) recentPickups(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.db.Query(r.Context(), `SELECT q.pickup_lat, q.pickup_lon, extract(epoch FROM now() - t.created_at)::float8 / 60
+		FROM trips t JOIN quotes q ON q.id=t.quote_id WHERE t.created_at > now() - interval '1 hour'
+		ORDER BY t.created_at DESC LIMIT 2000`)
+	if err != nil {
+		fail(w, "recent pickups", err)
+		return
+	}
+	pickups, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (recentPickup, error) {
+		var p recentPickup
+		err := row.Scan(&p.Lat, &p.Lon, &p.MinutesAgo)
+		return p, err
+	})
+	if err != nil {
+		fail(w, "recent pickups", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"pickups": pickups})
+}
+
+type recentPickup struct {
+	Lat        float64 `json:"lat"`
+	Lon        float64 `json:"lon"`
+	MinutesAgo float64 `json:"minutesAgo"`
+}

@@ -1,5 +1,6 @@
 export type Point = { lat: number; lon: number; name?: string };
 export type User = { id: string; email: string; name: string; role: 'rider' | 'driver' };
+export type Cell = { south: number; west: number; north: number; east: number; expected: number };
 export type Suggestion = Point & { source: 'history' | 'popular' };
 export type Quote = { id: string; distanceMeters: number; durationSeconds: number; fare: number; expiresAt: string };
 export type TripStatus =

@@ -125,3 +125,17 @@ paths:
       summary: "ml, called by core only: orders opaque place keys for one rider"
       requestBody: { description: "{ visits: [{place, at}], popular: {place: share}, at? }" }
       responses: { "200": { description: "{ places: [] } best first" }, "503": { description: model_not_trained } }
+  /internal/recent-pickups:
+    get:
+      summary: "core, for dispatch only: where rides were requested in the last hour, with no identities"
+      responses: { "200": { description: "{ pickups: [{lat, lon, minutesAgo}] }" } }
+  /demand:
+    get:
+      summary: "dispatch (driver): expected requests per area in the next 15 minutes"
+      responses:
+        "200": { description: "{ minutes: 15, cells: [{south, west, north, east, expected}] }" }
+        "503": { description: demand_unavailable }
+    post:
+      summary: "ml, called by dispatch only"
+      requestBody: { description: "{ requests: [{lat, lon, minutesAgo}], at? }" }
+      responses: { "200": { description: "Same as above" }, "503": { description: model_not_trained } }

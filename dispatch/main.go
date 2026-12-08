@@ -32,8 +32,10 @@ func main() {
 	}
 	fleet := &drivers{cache}
 	var eta *predictor // optional
+	var mlURL string
 	if port := os.Getenv("ML_PORT"); port != "" {
-		eta = newPredictor("http://127.0.0.1:" + port)
+		mlURL = "http://127.0.0.1:" + port
+		eta = newPredictor(mlURL)
 	}
 	core := newCoreClient("http://127.0.0.1:"+httpx.Env("CORE_PORT"), httpx.Env("INTERNAL_TOKEN"))
 	matcher := &matcher{
@@ -51,6 +53,8 @@ func main() {
 	fleet.routes(mux, signer)
 	live := &live{core: core, roads: roads, eta: eta, locate: fleet.position, every: time.Second}
 	live.routes(mux, signer)
+	forecast := &demand{recent: core.recentPickups, url: mlURL, every: duration("DEMAND_REFRESH", 15*time.Second)}
+	forecast.routes(mux, signer)
 	mux.HandleFunc("GET /health", httpx.Health(func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
 	if err := httpx.Serve(httpx.Env("DISPATCH_PORT"), mux); err != nil {
 		log.Fatal(err)

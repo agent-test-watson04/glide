@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -263,6 +264,28 @@ func TestDeclineExpiryAndQuotes(t *testing.T) {
 	} {
 		if status, result := passenger.call("POST", "/quotes", *body); status != want {
 			t.Errorf("quote %v: %d %v, want %d", *body, status, result, want)
+		}
+	}
+}
+
+func TestRecentPickupsAreInternalAndAnonymous(t *testing.T) {
+	server := testServer(t)
+	passenger, id := signUp(t, server, "rider")
+	book(t, passenger)
+	for token, want := range map[string]int{"": 401, testToken: 200} {
+		request, _ := http.NewRequest("GET", server.URL+"/internal/recent-pickups", nil)
+		request.Header.Set("X-Internal-Token", token)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(response.Body)
+		response.Body.Close()
+		if response.StatusCode != want {
+			t.Fatalf("token %q: %d", token, response.StatusCode)
+		}
+		if want == 200 && (!strings.Contains(string(body), `"minutesAgo"`) || strings.Contains(string(body), id)) {
+			t.Fatalf("body: %s", body)
 		}
 	}
 }

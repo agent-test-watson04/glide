@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, explain, type Point, rupees, type Trip, type User } from '../lib/api';
+import { api, ApiError, type Cell, explain, type Point, rupees, type Trip, type User } from '../lib/api';
 import { advance, metres } from '../lib/drive';
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => <div className="map" /> });
@@ -10,6 +10,7 @@ const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => 
 const SPEED = 40; // metres per second: city driving, several times faster so a demo is short
 const SAVED = 'glide-driver-position';
 const none: Point[] = [];
+const noCells: Cell[] = [];
 
 const working = (t: Trip) => ['offered', 'accepted', 'arriving', 'in_progress'].includes(t.status);
 const drivingTo = (t: Trip) => (t.status === 'accepted' ? t.pickup : t.status === 'in_progress' ? t.dropoff : undefined);
@@ -34,6 +35,7 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [demand, setDemand] = useState<Cell[]>(noCells);
 
   // The one-second loop reads and writes these without restarting.
   const car = useRef(position);
@@ -83,6 +85,19 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
       if (active) { show(active); setOnline(true); }
     }, report);
   }, [report, show]);
+
+  // Where riders are expected, to help a waiting driver decide where to be.
+  const waiting = !trip;
+  useEffect(() => {
+    if (!waiting) { setDemand(noCells); return; }
+    let stale = false;
+    const load = () => api<{ cells: Cell[] }>('dispatch/demand')
+      // The forecast is extra help: without it the screen simply has no shading.
+      .then((r) => { if (!stale) setDemand(r.cells); }, () => { if (!stale) setDemand(noCells); });
+    load();
+    const timer = setInterval(load, 20_000);
+    return () => { stale = true; clearInterval(timer); };
+  }, [waiting]);
 
   // While online: drive one second further, report the position, and look for work.
   useEffect(() => {
@@ -172,6 +187,7 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
               <h2>{online ? 'Waiting for a ride…' : 'You are offline'}</h2>
               {notice && <p className="eta">{notice}</p>}
               <p className="hint">Tap a road on the map to set where your car is.</p>
+              {demand.length > 0 && <p className="hint"><span className="swatch" /> Darker areas expect more ride requests in the next 15 minutes.</p>}
               {online
                 ? <button className="secondary" onClick={goOffline} disabled={busy}>Go offline</button>
                 : <button className="primary" onClick={() => { setNotice(''); setOnline(true); }}>Go online</button>}
@@ -231,7 +247,8 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
         car={position}
         nearby={none}
         path={trip && !done ? path : none}
-        focus={trip ? `${trip.id} ${trip.status} ${path.length > 0}` : ''}
+        heat={demand}
+        focus={trip ? `${trip.id} ${trip.status} ${path.length > 0}` : demand.length ? 'demand' : ''}
         onPick={trip ? undefined : place}
       />
     </main>
