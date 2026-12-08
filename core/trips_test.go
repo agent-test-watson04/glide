@@ -1,0 +1,262 @@
+package main
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const testToken = "test-internal-token"
+
+// fakeRoute stands in for dispatch: lat 0 is "off the map", lat 1 is "dispatch down".
+func fakeRoute(_ context.Context, from, to point) (int, int, error) {
+	switch {
+	case from.Lat == 0:
+		return 0, 0, routeError{"outside_service_area"}
+	case from.Lat == 1:
+		return 0, 0, context.DeadlineExceeded
+	case from == to:
+		return 0, 0, nil
+	}
+	return 2000, 360, nil
+}
+
+var (
+	pickup  = map[string]any{"lat": 13.04, "lon": 80.23, "name": "Pondy Bazaar"}
+	dropoff = map[string]any{"lat": 13.05, "lon": 80.24}
+)
+
+func signUp(t *testing.T, server *httptest.Server, role string) (client, string) {
+	c := newClient(t, server)
+	body := rider(role + unique() + "@example.test")
+	if role == "driver" {
+		body["role"], body["vehicle"] = "driver", map[string]any{"model": "Swift", "plate": "TN" + unique()}
+	}
+	status, user := c.call("POST", "/auth/register", body)
+	if status != 201 {
+		t.Fatalf("sign up: %d %v", status, user)
+	}
+	return c, user["id"].(string)
+}
+
+func quoteFor(t *testing.T, c client) string {
+	status, quote := c.call("POST", "/quotes", map[string]any{"pickup": pickup, "dropoff": dropoff})
+	if status != 201 {
+		t.Fatalf("quote: %d %v", status, quote)
+	}
+	// 40 base + 2 km * 12 + 6 min * 1.5 = 73 rupees
+	if quote["fare"] != float64(7300) {
+		t.Fatalf("fare: %v", quote["fare"])
+	}
+	return quote["id"].(string)
+}
+
+func book(t *testing.T, c client) string {
+	status, trip := c.call("POST", "/trips", map[string]any{"quoteId": quoteFor(t, c)})
+	if status != 201 {
+		t.Fatalf("book: %d %v", status, trip)
+	}
+	return trip["id"].(string)
+}
+
+// system calls an internal endpoint the way dispatch will.
+func system(t *testing.T, server *httptest.Server, token, trip, action, driver string) int {
+	body := ""
+	if driver != "" {
+		body = `{"driverId":"` + driver + `"}`
+	}
+	request, _ := http.NewRequest("POST", server.URL+"/internal/trips/"+trip+"/"+action, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Internal-Token", token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Error(err)
+		return 0
+	}
+	response.Body.Close()
+	return response.StatusCode
+}
+
+func expect(t *testing.T, step string, got, want int) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("%s: got %d, want %d", step, got, want)
+	}
+}
+
+func do(c client, trip, action string) int {
+	status, _ := c.call("POST", "/trips/"+trip+"/"+action, nil)
+	return status
+}
+
+func TestFare(t *testing.T) {
+	for _, c := range []struct{ meters, seconds, want int }{{100, 30, 6000}, {2000, 360, 7300}, {5230, 900, 12500}} {
+		if got := fare(c.meters, c.seconds); got != c.want {
+			t.Errorf("fare(%d,%d) = %d, want %d", c.meters, c.seconds, got, c.want)
+		}
+	}
+}
+
+func TestWholeTripAndInvalidTransitions(t *testing.T) {
+	server := testServer(t)
+	passenger, _ := signUp(t, server, "rider")
+	stranger, _ := signUp(t, server, "rider")
+	driver, driverID := signUp(t, server, "driver")
+	other, otherID := signUp(t, server, "driver")
+	trip := book(t, passenger)
+
+	expect(t, "accept before offer", do(driver, trip, "accept"), 404)
+	expect(t, "wrong token", system(t, server, "nope", trip, "offer", driverID), 401)
+	expect(t, "browser cannot offer", do(driver, trip, "offer"), 404)
+	expect(t, "offer", system(t, server, testToken, trip, "offer", driverID), 200)
+	expect(t, "second offer", system(t, server, testToken, trip, "offer", otherID), 409)
+	expect(t, "other driver accepts", do(other, trip, "accept"), 404)
+	expect(t, "start before accept", do(driver, trip, "start"), 409)
+	expect(t, "rider cannot accept", do(passenger, trip, "accept"), 403)
+	expect(t, "accept", do(driver, trip, "accept"), 200)
+	expect(t, "accept twice", do(driver, trip, "accept"), 200)
+	expect(t, "decline after accept", do(driver, trip, "decline"), 409)
+	expect(t, "complete early", do(driver, trip, "complete"), 409)
+	expect(t, "arrive", do(driver, trip, "arrive"), 200)
+	expect(t, "start", do(driver, trip, "start"), 200)
+	expect(t, "cancel mid-ride", do(passenger, trip, "cancel"), 409)
+	expect(t, "complete", do(driver, trip, "complete"), 200)
+	expect(t, "complete twice", do(driver, trip, "complete"), 200)
+	expect(t, "cancel after completion", do(passenger, trip, "cancel"), 409)
+
+	status, seen := passenger.call("GET", "/trips/"+trip, nil)
+	if status != 200 || seen["status"] != "completed" || seen["paid"] != true || seen["fare"] != float64(7300) {
+		t.Fatalf("finished trip: %d %v", status, seen)
+	}
+	for name, c := range map[string]client{"stranger": stranger, "other driver": other} {
+		if status, _ := c.call("GET", "/trips/"+trip, nil); status != 404 {
+			t.Fatalf("%s read the trip: %d", name, status)
+		}
+		if _, list := c.call("GET", "/trips", nil); len(list["trips"].([]any)) != 0 {
+			t.Fatalf("%s listed someone else's trip", name)
+		}
+	}
+	if created, _ := seen["createdAt"].(string); !strings.HasSuffix(created, "Z") {
+		t.Fatalf("time not UTC: %q", created)
+	}
+	expect(t, "stranger cancels", do(stranger, trip, "cancel"), 404)
+}
+
+func TestSimultaneousRequestsMakeOneTrip(t *testing.T) {
+	server := testServer(t)
+	passenger, _ := signUp(t, server, "rider")
+	for name, quotes := range map[string][]string{
+		"same quote":       {quoteFor(t, passenger)},
+		"different quotes": {quoteFor(t, passenger), quoteFor(t, passenger), quoteFor(t, passenger)},
+	} {
+		statuses := make([]int, 9)
+		ids := make([]any, 9)
+		var group sync.WaitGroup
+		for i := range statuses {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				var body map[string]any
+				statuses[i], body = passenger.call("POST", "/trips", map[string]any{"quoteId": quotes[i%len(quotes)]})
+				ids[i] = body["id"]
+			}()
+		}
+		group.Wait()
+		made, distinct := 0, map[any]bool{}
+		for i, status := range statuses {
+			if status == 201 {
+				made++
+			}
+			if ids[i] != nil {
+				distinct[ids[i]] = true
+			}
+		}
+		if made != 1 || len(distinct) != 1 {
+			t.Fatalf("%s: created %d, trips %v, statuses %v", name, made, distinct, statuses)
+		}
+		for id := range distinct {
+			expect(t, "cancel", do(passenger, id.(string), "cancel"), 200)
+		}
+	}
+}
+
+func TestOneDriverNeverGetsTwoTrips(t *testing.T) {
+	server := testServer(t)
+	_, driverID := signUp(t, server, "driver")
+	var trips []string
+	for range 6 {
+		passenger, _ := signUp(t, server, "rider")
+		trips = append(trips, book(t, passenger))
+	}
+	statuses := make([]int, len(trips))
+	var group sync.WaitGroup
+	for i, trip := range trips {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			statuses[i] = system(t, server, testToken, trip, "offer", driverID)
+		}()
+	}
+	group.Wait()
+	offered := 0
+	for _, status := range statuses {
+		if status == 200 {
+			offered++
+		} else if status != 409 {
+			t.Fatalf("statuses %v", statuses)
+		}
+	}
+	if offered != 1 {
+		t.Fatalf("driver got %d offers", offered)
+	}
+}
+
+func TestDeclineExpiryAndQuotes(t *testing.T) {
+	server := testServer(t)
+	passenger, _ := signUp(t, server, "rider")
+	stranger, _ := signUp(t, server, "rider")
+	driver, driverID := signUp(t, server, "driver")
+
+	quote := quoteFor(t, passenger)
+	if status, _ := stranger.call("POST", "/trips", map[string]any{"quoteId": quote}); status != 404 {
+		t.Fatalf("used someone else's quote: %d", status)
+	}
+	if status, _ := passenger.call("POST", "/trips", map[string]any{"quoteId": quote, "fare": 1}); status != 400 {
+		t.Fatalf("client-set fare: %d", status)
+	}
+	db := testDB(t)
+	if _, err := db.Exec(context.Background(), `UPDATE quotes SET expires_at=now() WHERE id=$1`, quote); err != nil {
+		t.Fatal(err)
+	}
+	if status, body := passenger.call("POST", "/trips", map[string]any{"quoteId": quote}); status != 409 || body["error"] != "quote_expired" {
+		t.Fatalf("expired quote: %d %v", status, body)
+	}
+
+	trip := book(t, passenger)
+	expect(t, "offer", system(t, server, testToken, trip, "offer", driverID), 200)
+	expect(t, "decline", do(driver, trip, "decline"), 204)
+	expect(t, "accept after decline", do(driver, trip, "accept"), 404)
+	expect(t, "offer again", system(t, server, testToken, trip, "offer", driverID), 200)
+	if _, err := db.Exec(context.Background(), `UPDATE trips SET offer_expires_at=now() WHERE id=$1`, trip); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, "accept too late", do(driver, trip, "accept"), 409)
+	expect(t, "expire", system(t, server, testToken, trip, "expire", driverID), 200)
+	expect(t, "no drivers", system(t, server, testToken, trip, "no-drivers", ""), 200)
+	expect(t, "offer after giving up", system(t, server, testToken, trip, "offer", driverID), 409)
+	book(t, passenger) // a finished trip no longer blocks a new one
+
+	for body, want := range map[*map[string]any]int{
+		{"pickup": map[string]any{"lat": 0, "lon": 80}, "dropoff": dropoff}: 422,
+		{"pickup": map[string]any{"lat": 1, "lon": 80}, "dropoff": dropoff}: 503,
+		{"pickup": pickup, "dropoff": pickup}:                               422,
+		{"pickup": pickup}:                                                  400,
+	} {
+		if status, result := passenger.call("POST", "/quotes", *body); status != want {
+			t.Errorf("quote %v: %d %v, want %d", *body, status, result, want)
+		}
+	}
+}

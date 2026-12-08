@@ -19,8 +19,8 @@ import (
 	"glide/internal/auth"
 )
 
-// testServer needs PostgreSQL; scripts/test.sh provides TEST_DATABASE_URL.
-func testServer(t *testing.T) *httptest.Server {
+// testDB needs PostgreSQL; scripts/test.sh provides TEST_DATABASE_URL.
+func testDB(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	url := os.Getenv("TEST_DATABASE_URL")
 	if url == "" {
@@ -31,8 +31,14 @@ func testServer(t *testing.T) *httptest.Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
+	return db
+}
+
+func testServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	db := testDB(t)
 	signer, _ := auth.NewSigner(strings.Repeat("t", 32))
-	handler, err := newHandler(context.Background(), db, signer)
+	handler, err := newHandler(context.Background(), db, signer, fakeRoute, testToken)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -46,3 +46,42 @@ paths:
     get:
       summary: "core: the signed-in user"
       responses: { "200": { description: User }, "401": { description: not_signed_in } }
+  /quotes:
+    post:
+      summary: "core (rider): price a ride; valid 5 minutes"
+      requestBody: { description: "{ pickup: {lat, lon, name?}, dropoff: {lat, lon, name?} }" }
+      responses:
+        "201": { description: "{ id, distanceMeters, durationSeconds, fare (paise), currency, expiresAt }" }
+        "422": { description: "outside_service_area, no_route, trip_too_short" }
+        "503": { description: routing_unavailable }
+  /trips:
+    post:
+      summary: "core (rider): book a quote. Repeating it returns the same trip"
+      requestBody: { description: "{ quoteId }" }
+      responses:
+        "201": { description: "Trip {id, status, riderId, driverId?, pickup, dropoff, distanceMeters, durationSeconds, fare, paid, offerExpiresAt?, createdAt}" }
+        "200": { description: Trip already booked from this quote }
+        "404": { description: quote_not_found }
+        "409": { description: "quote_expired, trip_already_active" }
+    get:
+      summary: "core: my last 50 trips"
+      responses: { "200": { description: "{ trips: Trip[] }" } }
+  /trips/{id}:
+    get:
+      summary: "core: one trip, only for its rider or driver"
+      responses: { "200": { description: Trip }, "404": { description: trip_not_found } }
+  /trips/{id}/{action}:
+    post:
+      summary: "core: rider cancel; driver accept, decline, arrive, start, complete"
+      responses:
+        "200": { description: "Trip (repeating a done action is also 200)" }
+        "204": { description: Declined }
+        "404": { description: "trip_not_found (also when it is not yours)" }
+        "409": { description: "invalid_transition, offer_expired" }
+  /internal/trips/{id}/{action}:
+    post:
+      summary: "core, for dispatch only (X-Internal-Token): offer, expire, no-drivers"
+      requestBody: { description: "{ driverId } for offer and expire" }
+      responses:
+        "200": { description: Trip }
+        "409": { description: "invalid_transition, driver_busy" }
