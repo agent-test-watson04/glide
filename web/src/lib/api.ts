@@ -6,6 +6,7 @@ export type TripStatus =
 export type Trip = {
   id: string; status: TripStatus; pickup: Point; dropoff: Point; fare: number; paid: boolean;
   driver?: { name: string; model: string; plate: string };
+  offerExpiresAt?: string;
 };
 export type Live = { trip: Trip; driver?: Point; etaSeconds?: number; path?: Point[] };
 
@@ -42,7 +43,12 @@ const messages: Record<string, string> = {
   routing_unavailable: 'Cannot price rides right now. Try again.',
   quote_expired: 'That price expired. Here is a new one.',
   not_signed_in: 'Please sign in again.',
-  invalid_transition: 'It is too late to cancel this ride.',
+  invalid_transition: 'It is too late for that.',
+  offer_expired: 'That offer expired.',
+  trip_not_found: 'That ride is no longer yours.',
+  invalid_vehicle: 'Enter your car model and a plate of 4 to 12 characters.',
+  plate_taken: 'That plate is already registered.',
+  locations_unavailable: 'Cannot share your location right now.',
 };
 
 export const explain = (error: unknown) =>

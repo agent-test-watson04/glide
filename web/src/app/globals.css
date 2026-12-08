@@ -30,6 +30,7 @@ input:focus { outline: none; border-color: #111; background: #fff; }
 .field li button { width: 100%; text-align: left; padding: 10px; border: 0; background: none; border-radius: 6px; }
 .field li button:hover { background: #f1f1f1; }
 
+.choices { display: flex; gap: 8px; }
 .quote { display: flex; justify-content: space-between; align-items: center; gap: 12px; border: 2px solid #111; border-radius: 10px; padding: 14px; margin: 12px 0; }
 .quote div { display: flex; flex-direction: column; }
 .quote span { color: #666; font-size: 14px; }
