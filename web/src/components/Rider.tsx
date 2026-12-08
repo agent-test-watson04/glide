@@ -37,6 +37,7 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [reconnect, setReconnect] = useState(0);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
 
   // Shows the message, or signs out when the session has ended.
@@ -86,6 +87,7 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
   useEffect(() => {
     if (!tripId) return;
     const events = new EventSource(`/api/dispatch/trips/${tripId}/live`);
+    let retry: ReturnType<typeof setTimeout>;
     events.onmessage = (message) => {
       const update = JSON.parse(message.data) as Live;
       setOffline(false);
@@ -94,11 +96,15 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
     };
     events.onerror = () => {
       setOffline(true);
-      // The browser retries by itself unless the server refused the stream.
-      if (events.readyState === EventSource.CLOSED) api('core/me').catch(report);
+      // The browser retries a dropped stream by itself, but gives up for good if it gets an
+      // error reply, as it does while a service restarts. Then open a new one.
+      if (events.readyState === EventSource.CLOSED) {
+        api('core/me').catch((problem) => { if (problem instanceof ApiError && problem.status === 401) report(problem); });
+        retry = setTimeout(() => setReconnect((n) => n + 1), 3000);
+      }
     };
-    return () => events.close();
-  }, [tripId, report]);
+    return () => { clearTimeout(retry); events.close(); };
+  }, [tripId, report, reconnect]);
 
   const current = live && live.trip.id === tripId ? live.trip : trip;
 

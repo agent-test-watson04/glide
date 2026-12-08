@@ -9,6 +9,7 @@ const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => 
 
 const SPEED = 40; // metres per second: city driving, several times faster so a demo is short
 const SAVED = 'glide-driver-position';
+const ONLINE = 'glide-driver-online'; // kept for this tab, so a reload does not drop you
 const none: Point[] = [];
 const noCells: Cell[] = [];
 
@@ -26,7 +27,7 @@ function savedPosition(): Point {
 
 export default function Driver({ user, onSignOut }: { user: User; onSignOut: () => void }) {
   const [roads, setRoads] = useState<[Point, Point][]>([]);
-  const [online, setOnline] = useState(false);
+  const [online, setOnline] = useState(() => sessionStorage.getItem(ONLINE) === 'yes');
   const [position, setPosition] = useState<Point>(savedPosition);
   const [trip, setTrip] = useState<Trip>();
   const [path, setPath] = useState<Point[]>(none);
@@ -41,6 +42,12 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
   const car = useRef(position);
   const current = useRef<Trip>(undefined);
   const leg = useRef({ key: '', path: none });
+  // Counts the driver's own actions: a poll sent before one must not undo what it did.
+  const acted = useRef(0);
+
+  useEffect(() => {
+    sessionStorage.setItem(ONLINE, online ? 'yes' : 'no');
+  }, [online]);
 
   const report = useCallback((problem: unknown) => {
     if (problem instanceof ApiError && problem.status === 401) onSignOut();
@@ -60,7 +67,9 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
 
   // Picks up the latest state of my trips, and says what happened to one that went away.
   const refresh = useCallback(async () => {
+    const mark = acted.current;
     const { trips } = await api<{ trips: Trip[] }>('core/trips');
+    if (mark !== acted.current) return;
     const before = current.current;
     const active = trips.find(working);
     if (before && working(before) && active?.id !== before.id) {
@@ -146,7 +155,9 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
   }
 
   const act = (action: 'accept' | 'decline' | 'arrive' | 'start' | 'complete') => run(async () => {
+    acted.current++;
     const updated = await api<Trip | undefined>(`core/trips/${trip!.id}/${action}`, undefined, 'POST');
+    acted.current++;
     if (action === 'decline') setNotice('Offer declined.');
     show(updated);
   });
@@ -158,6 +169,7 @@ export default function Driver({ user, onSignOut }: { user: User; onSignOut: () 
 
   const signOut = () => run(async () => {
     setOnline(false);
+    sessionStorage.removeItem(ONLINE);
     await api('dispatch/drivers/offline', undefined, 'POST');
     await api('core/auth/logout', undefined, 'POST');
     onSignOut();

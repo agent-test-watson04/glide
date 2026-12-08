@@ -15,6 +15,7 @@ const shortlist = 5
 
 type fleet interface {
 	near(ctx context.Context, p city.Point) ([]nearby, error)
+	position(ctx context.Context, driver string) (city.Point, bool, error)
 }
 
 // matcher offers each waiting trip to the driver who can reach the rider soonest.
@@ -25,6 +26,9 @@ type matcher struct {
 	eta    *predictor
 	giveUp time.Duration
 	pause  time.Duration
+	// How long a driver may be silent before losing an accepted ride, or a ride in progress.
+	driverGrace, rideGrace time.Duration
+	missing                map[string]time.Time // trip id and driver, to when they went quiet
 }
 
 func (m *matcher) run(ctx context.Context) {
@@ -46,6 +50,7 @@ func (m *matcher) step(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	m.dropVanished(ctx, work.Active)
 	busy := map[string]bool{}
 	for _, id := range work.BusyDrivers {
 		busy[id] = true
@@ -65,6 +70,38 @@ func (m *matcher) step(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// dropVanished stops a ride hanging forever when its driver's phone goes quiet.
+func (m *matcher) dropVanished(ctx context.Context, active []activeTrip) {
+	still := map[string]time.Time{}
+	for _, trip := range active {
+		key := trip.ID + " " + trip.DriverID
+		_, online, err := m.fleet.position(ctx, trip.DriverID)
+		if err != nil {
+			// Not knowing is not the same as the driver being gone.
+			log.Printf("trip %s: %v", trip.ID, err)
+			continue
+		}
+		if online {
+			continue
+		}
+		since, seen := m.missing[key]
+		if !seen {
+			since = time.Now()
+		}
+		still[key] = since
+		action, grace := "release", m.driverGrace // find the rider someone else
+		if trip.Status == "in_progress" {
+			action, grace = "abandon", m.rideGrace // end it, without charging
+		}
+		if time.Since(since) >= grace {
+			if err := m.core.act(ctx, trip.ID, action, trip.DriverID); err != nil {
+				log.Printf("trip %s: %v", trip.ID, err)
+			}
+		}
+	}
+	m.missing = still
 }
 
 func (m *matcher) offer(ctx context.Context, trip openTrip, busy map[string]bool) error {

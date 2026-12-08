@@ -21,15 +21,22 @@ type openTrip struct {
 	Tried        []string   `json:"tried"`
 }
 
+type activeTrip struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	DriverID string `json:"driverId"`
+}
+
 type openWork struct {
-	Trips       []openTrip `json:"trips"`
-	BusyDrivers []string   `json:"busyDrivers"`
+	Trips       []openTrip   `json:"trips"`
+	BusyDrivers []string     `json:"busyDrivers"`
+	Active      []activeTrip `json:"active"`
 }
 
 // coreAPI is what matching needs from core, which owns every trip.
 type coreAPI interface {
 	open(ctx context.Context) (openWork, error)
-	// act performs offer, expire or no-drivers. errDriverBusy means try someone else.
+	// act performs offer, expire, no-drivers, release or abandon. errDriverBusy means try someone else.
 	act(ctx context.Context, trip, action, driver string) error
 }
 

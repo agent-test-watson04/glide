@@ -47,6 +47,8 @@ const messages: Record<string, string> = {
   not_signed_in: 'Please sign in again.',
   invalid_transition: 'It is too late for that.',
   offer_expired: 'That offer expired.',
+  not_there: 'You are not there yet.',
+  location_unavailable: 'Cannot check your location. Try again.',
   trip_not_found: 'That ride is no longer yours.',
   invalid_vehicle: 'Enter your car model and a plate of 4 to 12 characters.',
   plate_taken: 'That plate is already registered.',

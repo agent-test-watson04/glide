@@ -22,5 +22,7 @@ A ride-booking demo built to learn how ride apps work. Synthetic data, fake paym
 To play both sides, open http://localhost:3200 as the rider and http://127.0.0.1:3200 as the
 driver: the two addresses keep separate sign-ins. Skip `sim.sh`, or the fake drivers may take the ride.
 
-Needs Go, Node 20+, PostgreSQL, Redis and uv. On Linux as root, `setup.sh` installs them.
+Needs Go, Node 22.6+, PostgreSQL, Redis and uv. On Linux as root, `setup.sh` installs them.
 The Linux path has not been run yet.
+
+Building features: see `AGENTS.md` (rules and known limits) and `BACKLOG.md` (ready-made prompts).

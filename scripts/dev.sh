@@ -17,7 +17,10 @@ done
 start_data
 
 go build -o "$RUN/bin/" ./core ./dispatch
-(cd web && npm run build >"$RUN/log/web-build.log" 2>&1)
+# Running this again restarts whatever has stopped. Never rebuild under a running web server.
+if ! { [ -f "$RUN/pid/web" ] && kill -0 "$(cat "$RUN/pid/web")" 2>/dev/null; }; then
+  (cd web && npm run build >"$RUN/log/web-build.log" 2>&1)
+fi
 [ -f ml/models/eta.joblib ] && [ -f ml/models/suggest.joblib ] && [ -f ml/models/demand.joblib ] || "$ROOT/scripts/train.sh"
 
 # Job control gives each service its own process group, so stop.sh can end children too.

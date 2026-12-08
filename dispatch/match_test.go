@@ -29,6 +29,15 @@ type fakeFleet []nearby
 
 func (f fakeFleet) near(context.Context, city.Point) ([]nearby, error) { return f, nil }
 
+func (f fakeFleet) position(_ context.Context, id string) (city.Point, bool, error) {
+	for _, d := range f {
+		if d.ID == id {
+			return d.Point, true, nil
+		}
+	}
+	return city.Point{}, false, nil
+}
+
 func TestMatching(t *testing.T) {
 	roads, err := city.Load()
 	if err != nil {
@@ -62,5 +71,31 @@ func TestMatching(t *testing.T) {
 		if !slices.Equal(core.called, c.want) {
 			t.Errorf("%s: got %v, want %v", name, core.called, c.want)
 		}
+	}
+}
+
+func TestVanishedDriversLoseTheRide(t *testing.T) {
+	core := &fakeCore{work: openWork{Active: []activeTrip{
+		{"waiting", "accepted", "gone"}, {"riding", "in_progress", "gone"}, {"fine", "accepted", "here"},
+	}}}
+	m := &matcher{core: core, fleet: fakeFleet{{ID: "here"}}, driverGrace: 30 * time.Millisecond, rideGrace: time.Hour}
+	step := func() {
+		if err := m.step(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step()
+	if len(core.called) != 0 {
+		t.Fatalf("dropped at once: %v", core.called)
+	}
+	time.Sleep(40 * time.Millisecond)
+	step()
+	if !slices.Equal(core.called, []string{"waiting release gone"}) {
+		t.Fatalf("got %v", core.called)
+	}
+	m.rideGrace, core.called = 30*time.Millisecond, nil
+	step()
+	if !slices.Contains(core.called, "riding abandon gone") {
+		t.Fatalf("got %v", core.called)
 	}
 }

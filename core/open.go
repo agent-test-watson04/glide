@@ -19,13 +19,22 @@ type openTrip struct {
 	Tried        []string `json:"tried"` // drivers who declined or let the offer lapse
 }
 
+// activeTrip lets dispatch notice a driver who has vanished mid-ride.
+type activeTrip struct {
+	ID       string `json:"id"`
+	Status   string `json:"status"`
+	DriverID string `json:"driverId"`
+}
+
 // open lists trips still waiting for a driver, oldest first, and the drivers who are busy.
 // Ages and expiry use the database clock, so services need not agree on the time.
 func (s *trips) open(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	rows, err := s.db.Query(ctx, `SELECT t.id, t.status, q.pickup_lat, q.pickup_lon, coalesce(t.driver_id::text,''),
-		coalesce(t.offer_expires_at <= now(), false), extract(epoch FROM now() - t.created_at)::float8,
-		ARRAY(SELECT DISTINCT e.driver_id::text FROM trip_events e WHERE e.trip_id=t.id AND e.action IN ('decline','expire'))
+		coalesce(t.offer_expires_at <= now(), false),
+		-- The search clock restarts when a vanished driver's ride is released.
+		extract(epoch FROM now() - coalesce((SELECT max(e.at) FROM trip_events e WHERE e.trip_id=t.id AND e.action='release'), t.created_at))::float8,
+		ARRAY(SELECT DISTINCT e.driver_id::text FROM trip_events e WHERE e.trip_id=t.id AND e.action IN ('decline','expire','release'))
 		FROM trips t JOIN quotes q ON q.id=t.quote_id
 		WHERE t.status IN ('requested','offered') ORDER BY t.created_at LIMIT 500`)
 	if err != nil {
@@ -51,7 +60,21 @@ func (s *trips) open(w http.ResponseWriter, r *http.Request) {
 		fail(w, "busy drivers", err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"trips": waiting, "busyDrivers": busy})
+	rows, err = s.db.Query(ctx, `SELECT id::text, status, driver_id::text FROM trips WHERE status IN ('accepted','arriving','in_progress')`)
+	if err != nil {
+		fail(w, "active trips", err)
+		return
+	}
+	active, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (activeTrip, error) {
+		var t activeTrip
+		err := row.Scan(&t.ID, &t.Status, &t.DriverID)
+		return t, err
+	})
+	if err != nil {
+		fail(w, "active trips", err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"trips": waiting, "busyDrivers": busy, "active": active})
 }
 
 // recentPickups lists where rides were requested in the last hour, for the demand forecast.

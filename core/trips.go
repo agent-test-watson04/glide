@@ -42,6 +42,9 @@ var transitions = map[string]transition{
 	"arrive":   {[]string{"accepted"}, "arriving"},
 	"start":    {[]string{"arriving"}, "in_progress"},
 	"complete": {[]string{"in_progress"}, "completed"},
+	// dispatch, when the driver has vanished
+	"release": {[]string{"accepted", "arriving"}, "requested"},
+	"abandon": {[]string{"in_progress"}, "cancelled"},
 	// rider
 	"cancel": {[]string{"requested", "offered", "accepted", "arriving"}, "cancelled"},
 }
@@ -96,8 +99,7 @@ func scanTrip(row pgx.Row) (trip, error) {
 type trips struct {
 	db            *pgxpool.Pool
 	signer        *auth.Signer
-	route         routeFunc
-	surge         surgeFunc
+	dispatch      dispatchAPI
 	internalToken string
 }
 
@@ -114,7 +116,7 @@ func (s *trips) routes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("GET /internal/open-trips", s.internal(s.open))
 	mux.HandleFunc("GET /internal/recent-pickups", s.internal(s.recentPickups))
-	for _, action := range []string{"offer", "expire", "no-drivers"} {
+	for _, action := range []string{"offer", "expire", "no-drivers", "release", "abandon"} {
 		mux.HandleFunc("POST /internal/trips/{id}/"+action, s.internal(s.system(action)))
 	}
 }
@@ -147,7 +149,7 @@ func (s *trips) quote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from, to := *input.Pickup, *input.Dropoff
-	meters, seconds, err := s.route(r.Context(), from, to)
+	meters, seconds, err := s.dispatch.route(r.Context(), from, to)
 	var problem routeError
 	if errors.As(err, &problem) {
 		httpx.Error(w, http.StatusUnprocessableEntity, problem.code)
@@ -164,7 +166,7 @@ func (s *trips) quote(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	var expires time.Time
-	percent := surgeAt(r.Context(), s.surge, from)
+	percent := surgeAt(r.Context(), s.dispatch.surge, from)
 	normal := fare(meters, seconds)
 	price := surged(normal, percent)
 	err = s.db.QueryRow(r.Context(), `INSERT INTO quotes (rider_id, pickup_lat, pickup_lon, pickup_name,
@@ -280,8 +282,51 @@ func (s *trips) list(w http.ResponseWriter, r *http.Request) {
 // act handles a rider or driver action; who is acting comes from the session.
 func (s *trips) act(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		s.apply(w, r, action, auth.From(r.Context()).UserID)
+		actor := auth.From(r.Context()).UserID
+		if (action == "arrive" || action == "complete") && !s.isThere(w, r, action, actor) {
+			return
+		}
+		s.apply(w, r, action, actor)
 	}
+}
+
+// isThere refuses "arrived" and "completed" from a driver who is somewhere else, since
+// completing a ride takes the rider's money. It writes the reply when it returns false.
+func (s *trips) isThere(w http.ResponseWriter, r *http.Request, action, driver string) bool {
+	id := r.PathValue("id")
+	if !validID(id) {
+		return true // apply reports it
+	}
+	var status string
+	var from, to point
+	err := s.db.QueryRow(r.Context(), `SELECT t.status, q.pickup_lat, q.pickup_lon, q.dropoff_lat, q.dropoff_lon
+		FROM trips t JOIN quotes q ON q.id=t.quote_id WHERE t.id=$1 AND t.driver_id=$2`, id, driver).
+		Scan(&status, &from.Lat, &from.Lon, &to.Lat, &to.Lon)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true
+	}
+	if err != nil {
+		fail(w, action, err)
+		return false
+	}
+	// A repeat, or an out-of-order action: apply decides.
+	if !slices.Contains(transitions[action].from, status) {
+		return true
+	}
+	place := from
+	if action == "complete" {
+		place = to
+	}
+	there, err := s.dispatch.driverAt(r.Context(), driver, place)
+	if err != nil {
+		log.Printf("driver position: %v", err)
+		httpx.Error(w, http.StatusServiceUnavailable, "location_unavailable")
+		return false
+	}
+	if !there {
+		httpx.Error(w, http.StatusConflict, "not_there")
+	}
+	return there
 }
 
 // system handles dispatch's actions. offer and expire name the driver concerned.
@@ -339,8 +384,8 @@ func (s *trips) apply(w http.ResponseWriter, r *http.Request, action, actor stri
 			if driver != actor {
 				return errMissing
 			}
-		case "expire":
-			// The offer may already have moved on to someone else.
+		case "expire", "release", "abandon":
+			// The trip may already have moved on to someone else.
 			if driver != actor {
 				return errTransition
 			}
@@ -366,7 +411,7 @@ func (s *trips) apply(w http.ResponseWriter, r *http.Request, action, actor stri
 				return errDriver
 			}
 			next = actor
-		case "decline", "expire":
+		case "decline", "expire", "release":
 			next = ""
 		}
 		if _, err := tx.Exec(ctx, `UPDATE trips SET status=$2, driver_id=$3, updated_at=now(),

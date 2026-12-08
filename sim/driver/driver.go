@@ -107,8 +107,13 @@ func (d *Driver) Run(ctx context.Context, logf func(string, ...any)) {
 	}
 }
 
+func (d *Driver) report(ctx context.Context) error {
+	_, err := d.Call(ctx, http.MethodPost, d.Dispatch+"/drivers/location", d.At, nil)
+	return err
+}
+
 func (d *Driver) step(ctx context.Context) error {
-	if _, err := d.Call(ctx, http.MethodPost, d.Dispatch+"/drivers/location", d.At, nil); err != nil {
+	if err := d.report(ctx); err != nil {
 		return err
 	}
 	var mine struct {
@@ -141,6 +146,10 @@ func (d *Driver) step(ctx context.Context) error {
 			return act("accept")
 		case "accepted":
 			if d.drive(ctx, t, t.Pickup) {
+				// core checks where we are, so report the new position first.
+				if err := d.report(ctx); err != nil {
+					return err
+				}
 				return act("arrive")
 			}
 			return nil
@@ -148,6 +157,9 @@ func (d *Driver) step(ctx context.Context) error {
 			return act("start")
 		case "in_progress":
 			if d.drive(ctx, t, t.Dropoff) {
+				if err := d.report(ctx); err != nil {
+					return err
+				}
 				return act("complete")
 			}
 			return nil

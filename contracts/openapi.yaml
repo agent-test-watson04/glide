@@ -77,11 +77,12 @@ paths:
         "200": { description: "Trip (repeating a done action is also 200)" }
         "204": { description: Declined }
         "404": { description: "trip_not_found (also when it is not yours)" }
-        "409": { description: "invalid_transition, offer_expired" }
+        "409": { description: "invalid_transition, offer_expired, not_there (arrive or complete away from the pickup or destination)" }
+        "503": { description: location_unavailable }
   /internal/trips/{id}/{action}:
     post:
-      summary: "core, for dispatch only (X-Internal-Token): offer, expire, no-drivers"
-      requestBody: { description: "{ driverId } for offer and expire" }
+      summary: "core, for dispatch only (X-Internal-Token): offer, expire, no-drivers, release, abandon"
+      requestBody: { description: "{ driverId } for all but no-drivers" }
       responses:
         "200": { description: Trip }
         "409": { description: "invalid_transition, driver_busy" }
@@ -98,7 +99,7 @@ paths:
     get:
       summary: "core, for dispatch only: trips waiting for a driver, and busy drivers"
       responses:
-        "200": { description: "{ trips: [{id, status, pickup, driverId?, offerExpired, ageSeconds, tried[]}], busyDrivers: [] }" }
+        "200": { description: "{ trips: [{id, status, pickup, driverId?, offerExpired, ageSeconds, tried[]}], busyDrivers: [], active: [{id, status, driverId}] }" }
   /trips/{id}/live:
     get:
       summary: "dispatch: server-sent events each second until the trip ends; rider or driver of the trip"
@@ -145,3 +146,7 @@ paths:
       responses:
         "200": { description: "{ percent (100-200), expected, freeDrivers }" }
         "503": { description: "surge_unavailable: core then charges the normal price" }
+  /internal/drivers/{id}/at:
+    get:
+      summary: "dispatch, for core only: is this online driver within 300 m of ?at=lat,lon"
+      responses: { "200": { description: "{ there: bool }" } }

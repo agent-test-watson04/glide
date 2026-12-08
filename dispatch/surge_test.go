@@ -58,6 +58,18 @@ func TestSurgeCountsOnlyFreeDriversNearby(t *testing.T) {
 	if code, body := get("secret"); code != 200 || !strings.Contains(body, `"freeDrivers":1`) || !strings.Contains(body, `"percent":150`) {
 		t.Fatalf("%d %s", code, body)
 	}
+	there := func(driver string) string {
+		request := httptest.NewRequest("GET", "/internal/drivers/"+driver+"/at?at=13.04,80.23", nil)
+		request.Header.Set("X-Internal-Token", "secret")
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, request)
+		return strings.TrimSpace(recorder.Body.String())
+	}
+	for driver, want := range map[string]string{"free": `{"there":true}`, "far": `{"there":false}`, "offline": `{"there":false}`} {
+		if got := there(driver); got != want {
+			t.Errorf("%s: %s", driver, got)
+		}
+	}
 	broken = true
 	if code, _ := get("secret"); code != 503 {
 		t.Fatalf("without a forecast: %d", code)

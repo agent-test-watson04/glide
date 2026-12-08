@@ -68,13 +68,35 @@ func (s *surge) at(ctx context.Context, p city.Point) (percent int, expected flo
 	return surgePercent(expected, free), expected, free, nil
 }
 
+// Roads can end this far from the exact pin (see city.MaxSnapMetres), plus some slack.
+const thereMetres = city.MaxSnapMetres + 50
+
 // routes serves core only: riders learn the surge from their quote.
 func (s *surge) routes(mux *http.ServeMux) {
-	mux.HandleFunc("GET /internal/surge", func(w http.ResponseWriter, r *http.Request) {
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Token")), []byte(s.token)) != 1 {
-			httpx.Error(w, http.StatusUnauthorized, "not_allowed")
+	internal := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Internal-Token")), []byte(s.token)) != 1 {
+				httpx.Error(w, http.StatusUnauthorized, "not_allowed")
+				return
+			}
+			next(w, r)
+		}
+	}
+	mux.HandleFunc("GET /internal/drivers/{id}/at", internal(func(w http.ResponseWriter, r *http.Request) {
+		place, ok := parsePoint(r.URL.Query().Get("at"))
+		if !ok {
+			httpx.Error(w, http.StatusBadRequest, "invalid_coordinates")
 			return
 		}
+		at, online, err := s.fleet.position(r.Context(), r.PathValue("id"))
+		if err != nil {
+			log.Printf("driver position: %v", err)
+			httpx.Error(w, http.StatusServiceUnavailable, "locations_unavailable")
+			return
+		}
+		httpx.JSON(w, http.StatusOK, map[string]bool{"there": online && city.Metres(at, place) <= thereMetres})
+	}))
+	mux.HandleFunc("GET /internal/surge", internal(func(w http.ResponseWriter, r *http.Request) {
 		at, ok := parsePoint(r.URL.Query().Get("at"))
 		if !ok {
 			httpx.Error(w, http.StatusBadRequest, "invalid_coordinates")
@@ -87,5 +109,5 @@ func (s *surge) routes(mux *http.ServeMux) {
 			return
 		}
 		httpx.JSON(w, http.StatusOK, map[string]any{"percent": percent, "expected": expected, "freeDrivers": free})
-	})
+	}))
 }

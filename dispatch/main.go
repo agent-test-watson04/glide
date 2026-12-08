@@ -45,6 +45,9 @@ func main() {
 		roads:  roads,
 		giveUp: duration("MATCH_TIMEOUT", 2*time.Minute),
 		pause:  duration("MATCH_INTERVAL", time.Second),
+
+		driverGrace: duration("DRIVER_GRACE", time.Minute),
+		rideGrace:   duration("RIDE_GRACE", 10*time.Minute),
 	}
 	go matcher.run(context.Background())
 

@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -354,5 +356,130 @@ func TestOneRiderCountsOnceForDemand(t *testing.T) {
 	}
 	if added := count() - before; added != 1 {
 		t.Fatalf("one rider added %d requests", added)
+	}
+}
+
+var driverElsewhere, locationDown = false, false
+
+func fakeAt(context.Context, string, point) (bool, error) {
+	if locationDown {
+		return false, context.DeadlineExceeded
+	}
+	return !driverElsewhere, nil
+}
+
+// accepted returns a trip a driver has just accepted.
+func accepted(t *testing.T, server *httptest.Server) (passenger, driver client, driverID, trip string) {
+	passenger, _ = signUp(t, server, "rider")
+	driver, driverID = signUp(t, server, "driver")
+	trip = book(t, passenger)
+	expect(t, "offer", system(t, server, testToken, trip, "offer", driverID), 200)
+	expect(t, "accept", do(driver, trip, "accept"), 200)
+	return passenger, driver, driverID, trip
+}
+
+func TestDriverMustBeThere(t *testing.T) {
+	server := testServer(t)
+	_, driver, _, trip := accepted(t, server)
+	defer func() { driverElsewhere, locationDown = false, false }()
+
+	driverElsewhere = true
+	expect(t, "arrive from afar", do(driver, trip, "arrive"), 409)
+	driverElsewhere, locationDown = false, true
+	expect(t, "arrive, location unknown", do(driver, trip, "arrive"), 503)
+	locationDown = false
+	expect(t, "arrive", do(driver, trip, "arrive"), 200)
+	expect(t, "start", do(driver, trip, "start"), 200)
+	driverElsewhere = true
+	expect(t, "complete from afar", do(driver, trip, "complete"), 409)
+	driverElsewhere = false
+	expect(t, "complete", do(driver, trip, "complete"), 200)
+	driverElsewhere = true
+	expect(t, "repeat after leaving", do(driver, trip, "complete"), 200)
+}
+
+func TestVanishedDriver(t *testing.T) {
+	server := testServer(t)
+	passenger, driver, driverID, trip := accepted(t, server)
+	_, otherID := signUp(t, server, "driver")
+
+	expect(t, "release wrong driver", system(t, server, testToken, trip, "release", otherID), 409)
+	expect(t, "release", system(t, server, testToken, trip, "release", driverID), 200)
+	if _, seen := passenger.call("GET", "/trips/"+trip, nil); seen["status"] != "requested" || seen["driverId"] != nil {
+		t.Fatalf("after release: %v", seen)
+	}
+	expect(t, "old driver comes back", do(driver, trip, "arrive"), 404)
+	// However old the booking, the search for a new driver starts afresh.
+	if _, err := testDB(t).Exec(context.Background(), `UPDATE trips SET created_at = now() - interval '1 hour' WHERE id=$1`, trip); err != nil {
+		t.Fatal(err)
+	}
+	request, _ := http.NewRequest("GET", server.URL+"/internal/open-trips", nil)
+	request.Header.Set("X-Internal-Token", testToken)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var work struct {
+		Trips []openTrip `json:"trips"`
+	}
+	err = json.NewDecoder(response.Body).Decode(&work)
+	response.Body.Close()
+	i := slices.IndexFunc(work.Trips, func(o openTrip) bool { return o.ID == trip })
+	if err != nil || i < 0 || work.Trips[i].AgeSeconds > 30 {
+		t.Fatalf("released trip: %v %+v", err, work.Trips)
+	}
+
+	_, driver, driverID, trip = accepted(t, server)
+	expect(t, "abandon before riding", system(t, server, testToken, trip, "abandon", driverID), 409)
+	expect(t, "arrive", do(driver, trip, "arrive"), 200)
+	expect(t, "start", do(driver, trip, "start"), 200)
+	expect(t, "release mid-ride", system(t, server, testToken, trip, "release", driverID), 409)
+	expect(t, "abandon", system(t, server, testToken, trip, "abandon", driverID), 200)
+	expect(t, "complete abandoned ride", do(driver, trip, "complete"), 409)
+}
+
+func TestActionsAtTheSameMoment(t *testing.T) {
+	server := testServer(t)
+	db := testDB(t)
+	paid := func(trip string) (n int) {
+		if err := db.QueryRow(context.Background(), `SELECT count(*) FROM payments WHERE trip_id=$1`, trip).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	together := func(actions ...func() int) []int {
+		results := make([]int, len(actions))
+		var group sync.WaitGroup
+		for i, action := range actions {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				results[i] = action()
+			}()
+		}
+		group.Wait()
+		return results
+	}
+
+	// The rider cancels just as the driver arrives: whichever wins, the trip ends cancelled.
+	for range 5 {
+		passenger, driver, _, trip := accepted(t, server)
+		got := together(func() int { return do(passenger, trip, "cancel") }, func() int { return do(driver, trip, "arrive") })
+		_, seen := passenger.call("GET", "/trips/"+trip, nil)
+		if got[0] != 200 || seen["status"] != "cancelled" || (got[1] != 200 && got[1] != 409) {
+			t.Fatalf("cancel/arrive: %v, %v", got, seen["status"])
+		}
+	}
+
+	// A burst of "complete" takes payment once.
+	_, driver, _, trip := accepted(t, server)
+	expect(t, "arrive", do(driver, trip, "arrive"), 200)
+	expect(t, "start", do(driver, trip, "start"), 200)
+	complete := func() int { return do(driver, trip, "complete") }
+	for _, status := range together(complete, complete, complete, complete, complete, complete) {
+		expect(t, "complete", status, 200)
+	}
+	if n := paid(trip); n != 1 {
+		t.Fatalf("paid %d times", n)
 	}
 }
