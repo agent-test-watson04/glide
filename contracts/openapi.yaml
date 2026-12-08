@@ -7,3 +7,21 @@ paths:
       responses:
         "200": { description: Healthy }
         "503": { description: A dependency is unavailable }
+  /places:
+    get:
+      summary: "dispatch: named destinations"
+      responses: { "200": { description: "{ places: [{name, kind, lat, lon}], attribution }" } }
+  /map:
+    get:
+      summary: "dispatch: road segments for drawing"
+      responses: { "200": { description: "{ segments: [[{lat,lon},{lat,lon}]], attribution }" } }
+  /route:
+    get:
+      summary: "dispatch: fastest route without traffic"
+      parameters:
+        - { name: from, in: query, required: true, description: "lat,lon", schema: { type: string } }
+        - { name: to, in: query, required: true, description: "lat,lon", schema: { type: string } }
+      responses:
+        "200": { description: "{ distanceMeters, durationSeconds, path: [{lat,lon}] }" }
+        "400": { description: invalid_coordinates }
+        "422": { description: "outside_service_area or no_route" }

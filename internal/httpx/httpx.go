@@ -62,3 +62,8 @@ func Env(name string) string {
 	}
 	return value
 }
+
+// Error writes the contract's error body.
+func Error(w http.ResponseWriter, status int, code string) {
+	JSON(w, status, map[string]string{"error": code})
+}
