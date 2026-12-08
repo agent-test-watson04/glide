@@ -30,7 +30,8 @@ func main() {
 	if port := os.Getenv("ML_PORT"); port != "" {
 		rank = mlRanker("http://127.0.0.1:" + port)
 	}
-	handler, err := newHandler(ctx, db, signer, router, httpx.Env("INTERNAL_TOKEN"), rank)
+	handler, err := newHandler(ctx, db, signer, router, httpx.Env("INTERNAL_TOKEN"), rank,
+		dispatchSurge("http://127.0.0.1:"+httpx.Env("DISPATCH_PORT"), httpx.Env("INTERNAL_TOKEN")))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -39,7 +40,7 @@ func main() {
 	}
 }
 
-func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, route routeFunc, internalToken string, rank rankFunc) (http.Handler, error) {
+func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, route routeFunc, internalToken string, rank rankFunc, surge surgeFunc) (http.Handler, error) {
 	if err := migrate(ctx, db); err != nil {
 		return nil, err
 	}
@@ -56,6 +57,6 @@ func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, rout
 	mux.HandleFunc("GET /suggestions", signer.Require(auth.Rider, suggestions.list))
 	mux.HandleFunc("GET /health", httpx.Health(db.Ping))
 	users.routes(mux)
-	(&trips{db: db, signer: signer, route: route, internalToken: internalToken}).routes(mux)
+	(&trips{db: db, signer: signer, route: route, surge: surge, internalToken: internalToken}).routes(mux)
 	return mux, nil
 }

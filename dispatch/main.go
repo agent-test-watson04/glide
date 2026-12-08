@@ -55,6 +55,7 @@ func main() {
 	live.routes(mux, signer)
 	forecast := &demand{recent: core.recentPickups, url: mlURL, every: duration("DEMAND_REFRESH", 15*time.Second)}
 	forecast.routes(mux, signer)
+	(&surge{forecast: forecast.forecast, fleet: fleet, core: core, token: httpx.Env("INTERNAL_TOKEN")}).routes(mux)
 	mux.HandleFunc("GET /health", httpx.Health(func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
 	if err := httpx.Serve(httpx.Env("DISPATCH_PORT"), mux); err != nil {
 		log.Fatal(err)

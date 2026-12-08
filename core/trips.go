@@ -63,6 +63,7 @@ type trip struct {
 	DistanceMeters int        `json:"distanceMeters"`
 	Duration       int        `json:"durationSeconds"`
 	Fare           int        `json:"fare"`
+	SurgePercent   int        `json:"surgePercent"`
 	Paid           bool       `json:"paid"`
 	OfferExpiresAt *time.Time `json:"offerExpiresAt,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
@@ -71,7 +72,7 @@ type trip struct {
 const selectTrip = `SELECT t.id, t.status, t.rider_id, coalesce(t.driver_id::text,''),
 	q.pickup_lat, q.pickup_lon, q.pickup_name, q.dropoff_lat, q.dropoff_lon, q.dropoff_name,
 	q.distance_m, q.duration_s, q.fare, p.trip_id IS NOT NULL, t.offer_expires_at, t.created_at,
-	coalesce(u.name,''), coalesce(d.vehicle,''), coalesce(d.plate,'')
+	coalesce(u.name,''), coalesce(d.vehicle,''), coalesce(d.plate,''), q.surge_percent
 	FROM trips t JOIN quotes q ON q.id = t.quote_id LEFT JOIN payments p ON p.trip_id = t.id
 	LEFT JOIN users u ON u.id = t.driver_id LEFT JOIN drivers d ON d.user_id = t.driver_id`
 
@@ -81,7 +82,7 @@ func scanTrip(row pgx.Row) (trip, error) {
 	err := row.Scan(&t.ID, &t.Status, &t.RiderID, &t.DriverID,
 		&t.Pickup.Lat, &t.Pickup.Lon, &t.Pickup.Name, &t.Dropoff.Lat, &t.Dropoff.Lon, &t.Dropoff.Name,
 		&t.DistanceMeters, &t.Duration, &t.Fare, &t.Paid, &t.OfferExpiresAt, &t.CreatedAt,
-		&driver.Name, &driver.Model, &driver.Plate)
+		&driver.Name, &driver.Model, &driver.Plate, &t.SurgePercent)
 	if driver.Name != "" && slices.Contains([]string{"accepted", "arriving", "in_progress", "completed"}, t.Status) {
 		t.Driver = &driver
 	}
@@ -96,6 +97,7 @@ type trips struct {
 	db            *pgxpool.Pool
 	signer        *auth.Signer
 	route         routeFunc
+	surge         surgeFunc
 	internalToken string
 }
 
@@ -162,18 +164,20 @@ func (s *trips) quote(w http.ResponseWriter, r *http.Request) {
 	}
 	var id string
 	var expires time.Time
-	price := fare(meters, seconds)
+	percent := surgeAt(r.Context(), s.surge, from)
+	normal := fare(meters, seconds)
+	price := surged(normal, percent)
 	err = s.db.QueryRow(r.Context(), `INSERT INTO quotes (rider_id, pickup_lat, pickup_lon, pickup_name,
-		dropoff_lat, dropoff_lon, dropoff_name, distance_m, duration_s, fare, expires_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(secs => $11)) RETURNING id, expires_at`,
+		dropoff_lat, dropoff_lon, dropoff_name, distance_m, duration_s, fare, expires_at, surge_percent)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10, now() + make_interval(secs => $11), $12) RETURNING id, expires_at`,
 		auth.From(r.Context()).UserID, from.Lat, from.Lon, from.Name, to.Lat, to.Lon, to.Name,
-		meters, seconds, price, quoteLifetime.Seconds()).Scan(&id, &expires)
+		meters, seconds, price, quoteLifetime.Seconds(), percent).Scan(&id, &expires)
 	if err != nil {
 		fail(w, "quote", err)
 		return
 	}
 	httpx.JSON(w, http.StatusCreated, map[string]any{"id": id, "distanceMeters": meters, "durationSeconds": seconds,
-		"fare": price, "currency": "INR", "expiresAt": expires.UTC()})
+		"fare": price, "normalFare": normal, "surgePercent": percent, "currency": "INR", "expiresAt": expires.UTC()})
 }
 
 // book turns a quote into a trip. The client sends only the quote id, never a price.

@@ -55,11 +55,12 @@ func (s *trips) open(w http.ResponseWriter, r *http.Request) {
 }
 
 // recentPickups lists where rides were requested in the last hour, for the demand forecast.
-// Only the place and age: nothing about who asked.
+// Only the place and age: nothing about who asked. Each rider counts once, so that one
+// person booking and cancelling cannot make an area look busy and raise its prices.
 func (s *trips) recentPickups(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.db.Query(r.Context(), `SELECT q.pickup_lat, q.pickup_lon, extract(epoch FROM now() - t.created_at)::float8 / 60
+	rows, err := s.db.Query(r.Context(), `SELECT DISTINCT ON (t.rider_id) q.pickup_lat, q.pickup_lon, extract(epoch FROM now() - t.created_at)::float8 / 60
 		FROM trips t JOIN quotes q ON q.id=t.quote_id WHERE t.created_at > now() - interval '1 hour'
-		ORDER BY t.created_at DESC LIMIT 2000`)
+		ORDER BY t.rider_id, t.created_at DESC LIMIT 2000`)
 	if err != nil {
 		fail(w, "recent pickups", err)
 		return

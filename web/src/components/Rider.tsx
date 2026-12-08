@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, explain, finished, minutes, type Live, type Point, type Quote, rupees, type Suggestion, type Trip, type User } from '../lib/api';
+import { api, ApiError, explain, finished, minutes, type Live, type Point, type Quote, rupees, type Suggestion, times, type Trip, type User } from '../lib/api';
 import PlaceInput from './PlaceInput';
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => <div className="map" /> });
@@ -195,8 +195,15 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
               <>
                 <div className="quote">
                   <div><b>Glide car</b><span>{minutes(offer.quote.durationSeconds)} · {(offer.quote.distanceMeters / 1000).toFixed(1)} km</span></div>
-                  <b className="price">{rupees(offer.quote.fare)}</b>
+                  <div className="amount">
+                    <b className="price">{rupees(offer.quote.fare)}</b>
+                    {offer.quote.surgePercent > 100 && <s aria-label="Normal price">{rupees(offer.quote.normalFare)}</s>}
+                  </div>
                 </div>
+                {offer.quote.surgePercent > 100 && (
+                  <p className="surge">Busy here: fares are {times(offer.quote.surgePercent)} while many people want rides.</p>
+                )}
+                <p className="hint">This price is held for 5 minutes.</p>
                 <button className="primary" onClick={book} disabled={busy}>{busy ? 'Booking…' : 'Book ride'}</button>
               </>
             ) : pickup && dropoff && !error && <p className="hint">Getting your price…</p>}
@@ -216,7 +223,7 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
               </div>
             )}
             <p className="journey">{current.pickup.name || 'Pickup'}<br />→ {current.dropoff.name || 'Destination'}</p>
-            <p>Fare <b>{rupees(current.fare)}</b>{current.status === 'completed' && ' · paid (demo payment)'}</p>
+            <p>Fare <b>{rupees(current.fare)}</b>{current.surgePercent > 100 && ` · busy ${times(current.surgePercent)}`}{current.status === 'completed' && ' · paid (demo payment)'}</p>
             {offline && !finished(current.status) && <p className="hint">Reconnecting…</p>}
             {finished(current.status) ? (
               <button className="primary" onClick={reset}>{current.status === 'completed' ? 'Done' : 'Try again'}</button>

@@ -2,11 +2,11 @@ export type Point = { lat: number; lon: number; name?: string };
 export type User = { id: string; email: string; name: string; role: 'rider' | 'driver' };
 export type Cell = { south: number; west: number; north: number; east: number; expected: number };
 export type Suggestion = Point & { source: 'history' | 'popular' };
-export type Quote = { id: string; distanceMeters: number; durationSeconds: number; fare: number; expiresAt: string };
+export type Quote = { id: string; distanceMeters: number; durationSeconds: number; fare: number; normalFare: number; surgePercent: number; expiresAt: string };
 export type TripStatus =
   | 'requested' | 'offered' | 'accepted' | 'arriving' | 'in_progress' | 'completed' | 'cancelled' | 'no_drivers';
 export type Trip = {
-  id: string; status: TripStatus; pickup: Point; dropoff: Point; fare: number; paid: boolean;
+  id: string; status: TripStatus; pickup: Point; dropoff: Point; fare: number; surgePercent: number; paid: boolean;
   driver?: { name: string; model: string; plate: string };
   offerExpiresAt?: string;
 };
@@ -57,4 +57,5 @@ export const explain = (error: unknown) =>
   (error instanceof ApiError && messages[error.code]) || 'Something went wrong. Try again.';
 
 export const rupees = (paise: number) => `₹${(paise / 100).toLocaleString('en-IN')}`;
+export const times = (percent: number) => `${(percent / 100).toFixed(1)}×`;
 export const minutes = (seconds: number) => `${Math.max(1, Math.round(seconds / 60))} min`;

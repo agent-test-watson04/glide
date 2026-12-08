@@ -14,3 +14,6 @@ func fare(meters, seconds int) int {
 	total = (total + 50) / 100 * 100 // whole rupees
 	return max(total, minimumFare)
 }
+
+// surged raises a fare by the surge percentage, keeping whole rupees.
+func surged(amount, percent int) int { return (amount*percent/100 + 50) / 100 * 100 }

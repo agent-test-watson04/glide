@@ -289,3 +289,70 @@ func TestRecentPickupsAreInternalAndAnonymous(t *testing.T) {
 		}
 	}
 }
+
+// surgeNow is the surge dispatch would report; fakeSurge stands in for it.
+var surgeNow, surgeBroken = 100, false
+
+func fakeSurge(context.Context, point) (int, error) {
+	if surgeBroken {
+		return 0, context.DeadlineExceeded
+	}
+	return surgeNow, nil
+}
+
+func TestSurgeIsLockedIntoTheQuote(t *testing.T) {
+	server := testServer(t)
+	passenger, _ := signUp(t, server, "rider")
+	defer func() { surgeNow, surgeBroken = 100, false }()
+	price := func() (string, float64, float64) {
+		status, q := passenger.call("POST", "/quotes", map[string]any{"pickup": pickup, "dropoff": dropoff})
+		if status != 201 || q["normalFare"] != float64(7300) {
+			t.Fatalf("quote: %d %v", status, q)
+		}
+		return q["id"].(string), q["fare"].(float64), q["surgePercent"].(float64)
+	}
+
+	surgeNow = 150
+	quote, fare, percent := price()
+	if fare != 11000 || percent != 150 { // 73 rupees x 1.5, to the rupee
+		t.Fatalf("busy: %v at %v%%", fare, percent)
+	}
+	surgeNow = 200 // demand rises further before they book
+	status, trip := passenger.call("POST", "/trips", map[string]any{"quoteId": quote})
+	if status != 201 || trip["fare"] != float64(11000) || trip["surgePercent"] != float64(150) {
+		t.Fatalf("price changed after quoting: %d %v", status, trip)
+	}
+	for reported, want := range map[int]float64{900: 200, 10: 100} {
+		surgeNow = reported
+		if _, _, percent := price(); percent != want {
+			t.Errorf("surge %d accepted as %v", reported, percent)
+		}
+	}
+	surgeNow, surgeBroken = 180, true
+	if _, fare, percent := price(); fare != 7300 || percent != 100 {
+		t.Fatalf("without a surge service: %v at %v%%", fare, percent)
+	}
+}
+
+func TestOneRiderCountsOnceForDemand(t *testing.T) {
+	server := testServer(t)
+	count := func() int {
+		request, _ := http.NewRequest("GET", server.URL+"/internal/recent-pickups", nil)
+		request.Header.Set("X-Internal-Token", testToken)
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, _ := io.ReadAll(response.Body)
+		return strings.Count(string(body), "minutesAgo")
+	}
+	passenger, _ := signUp(t, server, "rider")
+	before := count()
+	for range 5 {
+		expect(t, "cancel", do(passenger, book(t, passenger), "cancel"), 200)
+	}
+	if added := count() - before; added != 1 {
+		t.Fatalf("one rider added %d requests", added)
+	}
+}

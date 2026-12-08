@@ -51,7 +51,7 @@ paths:
       summary: "core (rider): price a ride; valid 5 minutes"
       requestBody: { description: "{ pickup: {lat, lon, name?}, dropoff: {lat, lon, name?} }" }
       responses:
-        "201": { description: "{ id, distanceMeters, durationSeconds, fare (paise), currency, expiresAt }" }
+        "201": { description: "{ id, distanceMeters, durationSeconds, fare (paise, surge included), normalFare, surgePercent (100-200), currency, expiresAt }" }
         "422": { description: "outside_service_area, no_route, trip_too_short" }
         "503": { description: routing_unavailable }
   /trips:
@@ -59,7 +59,7 @@ paths:
       summary: "core (rider): book a quote. Repeating it returns the same trip"
       requestBody: { description: "{ quoteId }" }
       responses:
-        "201": { description: "Trip {id, status, riderId, driverId?, pickup, dropoff, distanceMeters, durationSeconds, fare, paid, offerExpiresAt?, createdAt, driver?: {name, model, plate}}" }
+        "201": { description: "Trip {id, status, riderId, driverId?, pickup, dropoff, distanceMeters, durationSeconds, fare, surgePercent, paid, offerExpiresAt?, createdAt, driver?: {name, model, plate}}" }
         "200": { description: Trip already booked from this quote }
         "404": { description: quote_not_found }
         "409": { description: "quote_expired, trip_already_active" }
@@ -139,3 +139,9 @@ paths:
       summary: "ml, called by dispatch only"
       requestBody: { description: "{ requests: [{lat, lon, minutesAgo}], at? }" }
       responses: { "200": { description: "Same as above" }, "503": { description: model_not_trained } }
+  /internal/surge:
+    get:
+      summary: "dispatch, for core only (X-Internal-Token): how busy ?at=lat,lon is"
+      responses:
+        "200": { description: "{ percent (100-200), expected, freeDrivers }" }
+        "503": { description: "surge_unavailable: core then charges the normal price" }
