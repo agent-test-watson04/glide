@@ -31,10 +31,15 @@ func main() {
 		log.Fatal(err)
 	}
 	fleet := &drivers{cache}
+	var eta *predictor // optional
+	if port := os.Getenv("ML_PORT"); port != "" {
+		eta = newPredictor("http://127.0.0.1:" + port)
+	}
 	core := newCoreClient("http://127.0.0.1:"+httpx.Env("CORE_PORT"), httpx.Env("INTERNAL_TOKEN"))
 	matcher := &matcher{
 		core:   core,
 		fleet:  fleet,
+		eta:    eta,
 		roads:  roads,
 		giveUp: duration("MATCH_TIMEOUT", 2*time.Minute),
 		pause:  duration("MATCH_INTERVAL", time.Second),
@@ -42,9 +47,9 @@ func main() {
 	go matcher.run(context.Background())
 
 	mux := http.NewServeMux()
-	mapRoutes(mux, roads)
+	mapRoutes(mux, roads, eta)
 	fleet.routes(mux, signer)
-	live := &live{core: core, roads: roads, locate: fleet.position, every: time.Second}
+	live := &live{core: core, roads: roads, eta: eta, locate: fleet.position, every: time.Second}
 	live.routes(mux, signer)
 	mux.HandleFunc("GET /health", httpx.Health(func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
 	if err := httpx.Serve(httpx.Env("DISPATCH_PORT"), mux); err != nil {

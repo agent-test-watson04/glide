@@ -17,7 +17,7 @@ paths:
       responses: { "200": { description: "{ segments: [[{lat,lon},{lat,lon}]], attribution }" } }
   /route:
     get:
-      summary: "dispatch: fastest route without traffic"
+      summary: "dispatch: fastest route; durationSeconds is the predicted time, routeSeconds the time on empty roads"
       parameters:
         - { name: from, in: query, required: true, description: "lat,lon", schema: { type: string } }
         - { name: to, in: query, required: true, description: "lat,lon", schema: { type: string } }
@@ -109,3 +109,10 @@ paths:
     get:
       summary: "dispatch (rider): positions of cars near ?at=lat,lon, without identities"
       responses: { "200": { description: "{ cars: [{lat, lon}] }" } }
+  /eta:
+    post:
+      summary: "ml, called by dispatch only: realistic travel times; optional service"
+      requestBody: { description: "{ trips: [{from, to, distanceMeters, routeSeconds}] (max 50), at? }" }
+      responses:
+        "200": { description: "{ etaSeconds: [] } in the same order" }
+        "503": { description: model_not_trained }

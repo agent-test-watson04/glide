@@ -45,7 +45,7 @@ func start(t *testing.T, databaseURL, redisURL string) (core, dispatch string) {
 	corePort, dispatchPort := freePort(t), freePort(t)
 	env := append(os.Environ(), "DATABASE_URL="+databaseURL, "REDIS_URL="+redisURL,
 		"CORE_PORT="+corePort, "DISPATCH_PORT="+dispatchPort, "TOKEN_SECRET="+strings.Repeat("e", 32),
-		"INTERNAL_TOKEN=e2e-internal", "MATCH_INTERVAL=100ms")
+		"INTERNAL_TOKEN=e2e-internal", "ML_PORT=", "MATCH_INTERVAL=100ms")
 	core, dispatch = "http://127.0.0.1:"+corePort, "http://127.0.0.1:"+dispatchPort
 	for name, url := range map[string]string{"core": core, "dispatch": dispatch} {
 		process := exec.Command(filepath.Join(bin, name))

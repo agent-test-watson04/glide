@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"glide/dispatch/city"
+	"glide/sim/traffic"
 )
 
 // Client is a signed-in user of the APIs.
@@ -158,14 +159,19 @@ func (d *Driver) step(ctx context.Context) error {
 // drive moves one tick along the road to target and reports whether it has arrived.
 func (d *Driver) drive(ctx context.Context, t trip, target city.Point) bool {
 	if leg := t.ID + t.Status; leg != d.leg {
-		var route city.Route
+		var route struct {
+			DistanceMeters float64      `json:"distanceMeters"`
+			RouteSeconds   float64      `json:"routeSeconds"`
+			Path           []city.Point `json:"path"`
+		}
 		url := fmt.Sprintf("%s/route?from=%f,%f&to=%f,%f", d.Dispatch, d.At.Lat, d.At.Lon, target.Lat, target.Lon)
 		if _, err := d.Call(ctx, http.MethodGet, url, nil, &route); err != nil {
 			return false // try again next tick
 		}
 		d.leg, d.path, d.speed = leg, route.Path, 7
-		if route.DurationSeconds > 0 {
-			d.speed = route.DistanceMeters / route.DurationSeconds
+		// Simulated cars sit in the simulated traffic, which is what the ETA model learns.
+		if route.RouteSeconds > 0 {
+			d.speed = route.DistanceMeters / route.RouteSeconds / traffic.Factor(time.Now(), d.At, target)
 		}
 	}
 	d.At, d.path = Advance(d.At, d.path, d.speed*d.Speedup*d.Tick.Seconds())

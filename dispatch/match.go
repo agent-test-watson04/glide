@@ -22,6 +22,7 @@ type matcher struct {
 	core   coreAPI
 	fleet  fleet
 	roads  *city.Map
+	eta    *predictor
 	giveUp time.Duration
 	pause  time.Duration
 }
@@ -71,7 +72,7 @@ func (m *matcher) offer(ctx context.Context, trip openTrip, busy map[string]bool
 	if err != nil {
 		return err
 	}
-	for _, driver := range m.rank(trip, candidates, busy) {
+	for _, driver := range m.rank(ctx, trip, candidates, busy) {
 		err := m.core.act(ctx, trip.ID, "offer", driver)
 		if errors.Is(err, errDriverBusy) {
 			busy[driver] = true
@@ -89,12 +90,13 @@ func (m *matcher) offer(ctx context.Context, trip openTrip, busy map[string]bool
 }
 
 // rank drops busy and already-asked drivers, then orders the closest few by driving time.
-func (m *matcher) rank(trip openTrip, candidates []nearby, busy map[string]bool) []string {
+func (m *matcher) rank(ctx context.Context, trip openTrip, candidates []nearby, busy map[string]bool) []string {
 	type scored struct {
 		id      string
 		seconds float64
 	}
 	var best []scored
+	var legs []leg
 	for _, c := range candidates {
 		if busy[c.ID] || slices.Contains(trip.Tried, c.ID) {
 			continue
@@ -103,10 +105,14 @@ func (m *matcher) rank(trip openTrip, candidates []nearby, busy map[string]bool)
 		if err != nil {
 			continue
 		}
-		best = append(best, scored{c.ID, route.DurationSeconds})
+		best = append(best, scored{id: c.ID})
+		legs = append(legs, legFor(c.Point, trip.Pickup, route))
 		if len(best) == shortlist {
 			break
 		}
+	}
+	for i, seconds := range m.eta.seconds(ctx, legs...) {
+		best[i].seconds = seconds
 	}
 	slices.SortStableFunc(best, func(a, b scored) int {
 		if a.seconds < b.seconds {

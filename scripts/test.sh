@@ -23,5 +23,7 @@ export E2E_DATABASE_URL="postgres://glide:${DB_PASSWORD}@127.0.0.1:${PG_PORT}/gl
 export E2E_REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/1"
 go test -count=1 ./...
 (cd ml && uv run --frozen pytest -q)
+# The real check on the real simulator: training fails unless the model beats both baselines.
+"$ROOT/scripts/train.sh" "$RUN/test-models"
 (cd web && node --no-warnings --experimental-strip-types --test src/lib/*.test.mjs && ./node_modules/.bin/tsc --noEmit && npm run build >/dev/null)
 echo "All checks passed."

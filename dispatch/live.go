@@ -39,6 +39,7 @@ type tripReader interface {
 type live struct {
 	core   tripReader
 	roads  *city.Map
+	eta    *predictor
 	locate func(ctx context.Context, driver string) (city.Point, bool, error)
 	every  time.Duration
 }
@@ -134,7 +135,8 @@ func (l *live) snapshot(ctx context.Context, body json.RawMessage) (update, trip
 	next.Driver = &at
 	if target != nil {
 		if route, err := l.roads.Route(at, *target); err == nil {
-			next.ETASeconds, next.Path = &route.DurationSeconds, route.Path
+			seconds := l.eta.seconds(ctx, legFor(at, *target, route))[0]
+			next.ETASeconds, next.Path = &seconds, route.Path
 		}
 	}
 	return next, state, nil

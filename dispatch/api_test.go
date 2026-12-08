@@ -15,7 +15,7 @@ func TestRouteEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mapRoutes(mux, roads)
+	mapRoutes(mux, roads, nil)
 	a, b := roads.Places[0], roads.Places[len(roads.Places)-1]
 	valid := fmt.Sprintf("from=%f,%f&to=%f,%f", a.Lat, a.Lon, b.Lat, b.Lon)
 	for query, want := range map[string]int{

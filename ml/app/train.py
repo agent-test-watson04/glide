@@ -1,0 +1,44 @@
+"""python -m app.train history.csv --out models"""
+
+import argparse
+import csv
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import joblib
+
+from app.eta import Ride, train
+
+
+def read(path: str) -> tuple[list[Ride], list[float]]:
+    rides, actual = [], []
+    with open(path, newline="") as file:
+        for row in csv.DictReader(file):
+            rides.append(Ride(datetime.fromisoformat(row["at"]), *(float(row[k]) for k in
+                              ("from_lat", "from_lon", "to_lat", "to_lon", "distance_m", "route_s"))))
+            actual.append(float(row["actual_s"]))
+    return rides, actual
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("history")
+    parser.add_argument("--out", default="models")
+    args = parser.parse_args()
+
+    model, metrics = train(*read(args.history))
+    print("Average error on later, unseen days: "
+          f"router {metrics['routerErrorSeconds']:.0f}s, hour table {metrics['hourTableErrorSeconds']:.0f}s, "
+          f"model {metrics['modelErrorSeconds']:.0f}s ({metrics['testRides']} rides)")
+    if metrics["modelErrorSeconds"] >= min(metrics["routerErrorSeconds"], metrics["hourTableErrorSeconds"]):
+        sys.exit("The model does not beat the baselines; not saving it.")
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, out / "eta.joblib")
+    (out / "eta.json").write_text(json.dumps(metrics, indent=2))
+
+
+if __name__ == "__main__":
+    main()

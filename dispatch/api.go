@@ -11,7 +11,13 @@ import (
 	"glide/internal/httpx"
 )
 
-func mapRoutes(mux *http.ServeMux, roads *city.Map) {
+// routeReply carries the predicted time as durationSeconds, and the router's own as routeSeconds.
+type routeReply struct {
+	city.Route
+	RouteSeconds float64 `json:"routeSeconds"`
+}
+
+func mapRoutes(mux *http.ServeMux, roads *city.Map, eta *predictor) {
 	mux.HandleFunc("GET /places", func(w http.ResponseWriter, _ *http.Request) {
 		httpx.JSON(w, http.StatusOK, map[string]any{"places": roads.Places, "attribution": roads.Attribution})
 	})
@@ -35,7 +41,9 @@ func mapRoutes(mux *http.ServeMux, roads *city.Map) {
 		case err != nil:
 			httpx.Error(w, http.StatusInternalServerError, "route_failed")
 		default:
-			httpx.JSON(w, http.StatusOK, route)
+			reply := routeReply{route, route.DurationSeconds}
+			reply.DurationSeconds = eta.seconds(r.Context(), legFor(from, to, route))[0]
+			httpx.JSON(w, http.StatusOK, reply)
 		}
 	})
 }
