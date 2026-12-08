@@ -13,6 +13,7 @@ A ride-booking demo built to learn how ride apps work. Synthetic data, fake paym
 ```bash
 ./scripts/setup.sh   # install dependencies, create .env
 ./scripts/dev.sh     # start everything at http://localhost:3200
+./scripts/sim.sh     # in another terminal: 10 fake drivers
 ./scripts/test.sh    # all checks
 ./scripts/stop.sh
 ```

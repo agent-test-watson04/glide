@@ -85,3 +85,17 @@ paths:
       responses:
         "200": { description: Trip }
         "409": { description: "invalid_transition, driver_busy" }
+  /drivers/location:
+    post:
+      summary: "dispatch (driver): report position, at least every 10s to stay online"
+      requestBody: { description: "{ lat, lon }" }
+      responses: { "204": { description: Stored }, "400": { description: invalid_coordinates } }
+  /drivers/offline:
+    post:
+      summary: "dispatch (driver): stop receiving offers"
+      responses: { "204": { description: Offline } }
+  /internal/open-trips:
+    get:
+      summary: "core, for dispatch only: trips waiting for a driver, and busy drivers"
+      responses:
+        "200": { description: "{ trips: [{id, status, pickup, driverId?, offerExpired, ageSeconds, tried[]}], busyDrivers: [] }" }

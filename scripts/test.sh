@@ -13,9 +13,14 @@ mkdir -p "$RUN"
 if ! db_running; then trap '"$ROOT/scripts/stop.sh" >/dev/null 2>&1 || true' EXIT; fi
 start_data
 export PGPASSWORD="$DB_PASSWORD"
-"$(pg_bin)/dropdb" -h 127.0.0.1 -p "$PG_PORT" -U glide --if-exists glide_test
-"$(pg_bin)/createdb" -h 127.0.0.1 -p "$PG_PORT" -U glide glide_test
+# The end-to-end test runs real services, so it gets a database of its own.
+for db in glide_test glide_e2e; do
+  "$(pg_bin)/dropdb" -h 127.0.0.1 -p "$PG_PORT" -U glide --if-exists "$db"
+  "$(pg_bin)/createdb" -h 127.0.0.1 -p "$PG_PORT" -U glide "$db"
+done
 export TEST_DATABASE_URL="postgres://glide:${DB_PASSWORD}@127.0.0.1:${PG_PORT}/glide_test?sslmode=disable"
+export E2E_DATABASE_URL="postgres://glide:${DB_PASSWORD}@127.0.0.1:${PG_PORT}/glide_e2e?sslmode=disable"
+export E2E_REDIS_URL="redis://127.0.0.1:${REDIS_PORT}/1"
 go test -count=1 ./...
 (cd ml && uv run --frozen pytest -q)
 (cd web && ./node_modules/.bin/tsc --noEmit && npm run build >/dev/null)

@@ -5,10 +5,13 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"glide/dispatch/city"
+	"glide/internal/auth"
 	"glide/internal/httpx"
 )
 
@@ -23,10 +26,38 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	signer, err := auth.NewSigner(httpx.Env("TOKEN_SECRET"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fleet := &drivers{cache}
+	matcher := &matcher{
+		core:   newCoreClient("http://127.0.0.1:"+httpx.Env("CORE_PORT"), httpx.Env("INTERNAL_TOKEN")),
+		fleet:  fleet,
+		roads:  roads,
+		giveUp: duration("MATCH_TIMEOUT", 2*time.Minute),
+		pause:  duration("MATCH_INTERVAL", time.Second),
+	}
+	go matcher.run(context.Background())
+
 	mux := http.NewServeMux()
 	mapRoutes(mux, roads)
+	fleet.routes(mux, signer)
 	mux.HandleFunc("GET /health", httpx.Health(func(ctx context.Context) error { return cache.Ping(ctx).Err() }))
 	if err := httpx.Serve(httpx.Env("DISPATCH_PORT"), mux); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// duration reads an optional setting such as "100ms".
+func duration(name string, fallback time.Duration) time.Duration {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d <= 0 {
+		log.Fatalf("%s: invalid duration %q", name, value)
+	}
+	return d
 }
