@@ -1,0 +1,12 @@
+.env
+/.run/
+node_modules/
+/web/.next/
+/web/next-env.d.ts
+*.tsbuildinfo
+/ml/.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+/ml/models/
+.DS_Store

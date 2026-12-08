@@ -1,0 +1,9 @@
+openapi: 3.1.0
+info: { title: Glide, version: 0.1.0 }
+paths:
+  /health:
+    get:
+      summary: Every service (core 8081, dispatch 8082, ml 8083)
+      responses:
+        "200": { description: Healthy }
+        "503": { description: A dependency is unavailable }
