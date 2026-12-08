@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log"
+	"mime"
 	"net/http"
 	"os"
 	"os/signal"
@@ -66,4 +68,20 @@ func Env(name string) string {
 // Error writes the contract's error body.
 func Error(w http.ResponseWriter, status int, code string) {
 	JSON(w, status, map[string]string{"error": code})
+}
+
+// Decode reads a small JSON body into value. Requiring the JSON content type means another
+// website cannot post here with a plain form.
+func Decode(w http.ResponseWriter, r *http.Request, value any) bool {
+	if kind, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || kind != "application/json" {
+		Error(w, http.StatusUnsupportedMediaType, "json_required")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(value); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
+		Error(w, http.StatusBadRequest, "invalid_json")
+		return false
+	}
+	return true
 }

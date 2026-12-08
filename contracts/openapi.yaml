@@ -25,3 +25,24 @@ paths:
         "200": { description: "{ distanceMeters, durationSeconds, path: [{lat,lon}] }" }
         "400": { description: invalid_coordinates }
         "422": { description: "outside_service_area or no_route" }
+  /auth/register:
+    post:
+      summary: "core: create a rider or driver; sets the session cookie"
+      requestBody: { description: "{ email, password (10-72), name, role: rider|driver, vehicle?: {model, plate} }" }
+      responses:
+        "201": { description: "User {id, email, name, role, vehicle?}" }
+        "400": { description: "invalid_email, invalid_password, invalid_name, invalid_role, invalid_vehicle" }
+        "409": { description: "email_taken or plate_taken" }
+  /auth/login:
+    post:
+      requestBody: { description: "{ email, password }" }
+      responses:
+        "200": { description: User }
+        "401": { description: wrong_email_or_password }
+        "429": { description: "too_many_attempts: 5 per email per 15 minutes" }
+  /auth/logout:
+    post: { responses: { "204": { description: Cookie cleared } } }
+  /me:
+    get:
+      summary: "core: the signed-in user"
+      responses: { "200": { description: User }, "401": { description: not_signed_in } }

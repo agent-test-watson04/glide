@@ -14,22 +14,7 @@ for port in "$CORE_PORT" "$DISPATCH_PORT" "$ML_PORT" "$WEB_PORT"; do
   fi
 done
 
-PGBIN="$(pg_bin)"; PGDATA_DIR="$(pg_data)"
-if [ ! -f "$PGDATA_DIR/PG_VERSION" ]; then
-  mkdir -p "$PGDATA_DIR"
-  pwfile="$(mktemp)"; printf '%s\n' "$DB_PASSWORD" > "$pwfile"
-  if [ "$(id -u)" = 0 ]; then chown postgres "$PGDATA_DIR" "$pwfile"; fi
-  as_pg "$PGBIN/initdb" -D "$PGDATA_DIR" -U glide --pwfile="$pwfile" --auth=scram-sha-256 --encoding=UTF8 --locale=C >/dev/null
-  rm -f "$pwfile"
-fi
-as_pg "$PGBIN/pg_ctl" -D "$PGDATA_DIR" status >/dev/null 2>&1 || \
-  as_pg "$PGBIN/pg_ctl" -D "$PGDATA_DIR" -w -l "$PGDATA_DIR/server.log" \
-    -o "-p $PG_PORT -c listen_addresses=127.0.0.1 -c unix_socket_directories=" start >/dev/null
-PGPASSWORD="$DB_PASSWORD" "$PGBIN/psql" -h 127.0.0.1 -p "$PG_PORT" -U glide -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='glide'" | grep -q 1 || \
-  PGPASSWORD="$DB_PASSWORD" "$PGBIN/createdb" -h 127.0.0.1 -p "$PG_PORT" -U glide glide
-
-redis-cli -p "$REDIS_PORT" ping >/dev/null 2>&1 || \
-  redis-server --port "$REDIS_PORT" --bind 127.0.0.1 --save '' --daemonize yes --dir "$RUN" >/dev/null
+start_data
 
 go build -o "$RUN/bin/" ./core ./dispatch
 (cd web && npm run build >"$RUN/log/web-build.log" 2>&1)
