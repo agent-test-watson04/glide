@@ -116,3 +116,12 @@ paths:
       responses:
         "200": { description: "{ etaSeconds: [] } in the same order" }
         "503": { description: model_not_trained }
+  /suggestions:
+    get:
+      summary: "core (rider): likely destinations; ?from=lat,lon leaves out where they are"
+      responses: { "200": { description: "{ suggestions: [{lat, lon, name, source: history|popular}] } (max 4)" } }
+  /suggest:
+    post:
+      summary: "ml, called by core only: orders opaque place keys for one rider"
+      requestBody: { description: "{ visits: [{place, at}], popular: {place: share}, at? }" }
+      responses: { "200": { description: "{ places: [] } best first" }, "503": { description: model_not_trained } }

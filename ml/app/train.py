@@ -9,6 +9,7 @@ from pathlib import Path
 
 import joblib
 
+from app import suggest
 from app.eta import Ride, train
 
 
@@ -38,6 +39,15 @@ def main() -> None:
     out.mkdir(parents=True, exist_ok=True)
     joblib.dump(model, out / "eta.joblib")
     (out / "eta.json").write_text(json.dumps(metrics, indent=2))
+
+    model, metrics = suggest.train(*suggest.synthetic_riders())
+    print("Next destination in the top 3 on later rides: "
+          f"most popular {metrics['popularHitRate']:.0%}, my most frequent {metrics['mostFrequentHitRate']:.0%}, "
+          f"model {metrics['modelHitRate']:.0%} ({metrics['testRides']} rides)")
+    if metrics["modelHitRate"] <= metrics["popularHitRate"]:
+        sys.exit("Suggestions do not beat most popular; not saving them.")
+    joblib.dump(model, out / "suggest.joblib")
+    (out / "suggest.json").write_text(json.dumps(metrics, indent=2))
 
 
 if __name__ == "__main__":

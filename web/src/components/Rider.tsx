@@ -2,7 +2,7 @@
 
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, explain, finished, minutes, type Live, type Point, type Quote, rupees, type Trip, type User } from '../lib/api';
+import { api, ApiError, explain, finished, minutes, type Live, type Point, type Quote, rupees, type Suggestion, type Trip, type User } from '../lib/api';
 import PlaceInput from './PlaceInput';
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => <div className="map" /> });
@@ -37,6 +37,7 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
 
   // Shows the message, or signs out when the session has ended.
   const report = useCallback((problem: unknown) => {
@@ -54,6 +55,17 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
     api<{ places: Point[] }>('dispatch/places').then((r) => setPlaces(r.places), report);
     resume().catch(report);
   }, [report, resume]);
+
+  // Where they might be going, until they choose. Refreshed after each ride.
+  const choosing = !trip && !dropoff;
+  useEffect(() => {
+    if (!choosing) return;
+    let stale = false;
+    api<{ suggestions: Suggestion[] }>(`core/suggestions${pickup ? `?from=${pickup.lat},${pickup.lon}` : ''}`)
+      // Suggestions are a nicety: if they fail, booking still works.
+      .then((r) => { if (!stale) setSuggestions(r.suggestions); }, () => { if (!stale) setSuggestions([]); });
+    return () => { stale = true; };
+  }, [choosing, pickup]);
 
   // Price the ride as soon as both ends are chosen.
   useEffect(() => {
@@ -167,6 +179,18 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
             <PlaceInput label="Destination" value={dropoff} places={places} active={field === 'dropoff'}
               onFocus={() => setField('dropoff')} onChange={(p) => { setDropoff(p); setError(''); }} />
             <p className="hint">Search, or tap a road on the map.</p>
+            {!dropoff && suggestions.length > 0 && (
+              <ul className="suggestions" aria-label="Suggested destinations">
+                {suggestions.map((s) => (
+                  <li key={`${s.lat},${s.lon}`}>
+                    <button type="button" onClick={() => { setError(''); setDropoff(stop(s)); }}>
+                      <b>{s.name}</b>
+                      <span>{s.source === 'history' ? 'From your rides' : 'Popular'}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             {offer ? (
               <>
                 <div className="quote">

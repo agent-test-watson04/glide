@@ -38,7 +38,7 @@ func testServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	db := testDB(t)
 	signer, _ := auth.NewSigner(strings.Repeat("t", 32))
-	handler, err := newHandler(context.Background(), db, signer, fakeRoute, testToken)
+	handler, err := newHandler(context.Background(), db, signer, fakeRoute, testToken, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

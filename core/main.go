@@ -5,9 +5,11 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"glide/dispatch/city"
 	"glide/internal/auth"
 	"glide/internal/httpx"
 )
@@ -24,7 +26,11 @@ func main() {
 	}
 	defer db.Close()
 	router := dispatchRouter("http://127.0.0.1:" + httpx.Env("DISPATCH_PORT"))
-	handler, err := newHandler(ctx, db, signer, router, httpx.Env("INTERNAL_TOKEN"))
+	var rank rankFunc // optional
+	if port := os.Getenv("ML_PORT"); port != "" {
+		rank = mlRanker("http://127.0.0.1:" + port)
+	}
+	handler, err := newHandler(ctx, db, signer, router, httpx.Env("INTERNAL_TOKEN"), rank)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -33,7 +39,7 @@ func main() {
 	}
 }
 
-func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, route routeFunc, internalToken string) (http.Handler, error) {
+func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, route routeFunc, internalToken string, rank rankFunc) (http.Handler, error) {
 	if err := migrate(ctx, db); err != nil {
 		return nil, err
 	}
@@ -41,7 +47,13 @@ func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, rout
 	if err != nil {
 		return nil, err
 	}
+	roads, err := city.Load()
+	if err != nil {
+		return nil, err
+	}
 	mux := http.NewServeMux()
+	suggestions := &suggester{db: db, places: roads.Places, rank: rank}
+	mux.HandleFunc("GET /suggestions", signer.Require(auth.Rider, suggestions.list))
 	mux.HandleFunc("GET /health", httpx.Health(db.Ping))
 	users.routes(mux)
 	(&trips{db: db, signer: signer, route: route, internalToken: internalToken}).routes(mux)

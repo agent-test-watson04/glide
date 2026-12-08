@@ -18,7 +18,7 @@ start_data
 
 go build -o "$RUN/bin/" ./core ./dispatch
 (cd web && npm run build >"$RUN/log/web-build.log" 2>&1)
-[ -f ml/models/eta.joblib ] || "$ROOT/scripts/train.sh"
+[ -f ml/models/eta.joblib ] && [ -f ml/models/suggest.joblib ] || "$ROOT/scripts/train.sh"
 
 # Job control gives each service its own process group, so stop.sh can end children too.
 set -m

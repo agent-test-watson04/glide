@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
 from app.eta import Ride, predict
+from app.suggest import Visit, rank
 
 app = FastAPI(title="Glide ML")
 
@@ -32,10 +33,16 @@ class EtaRequest(BaseModel):
 
 
 @lru_cache
-def eta_model():
-    # Only ever our own file, written by app.train: loading a model file can run code.
-    path = Path(os.environ.get("MODEL_DIR", Path(__file__).parent.parent / "models")) / "eta.joblib"
-    return joblib.load(path)
+def load_model(name: str):
+    # Only ever our own files, written by app.train: loading a model file can run code.
+    return joblib.load(Path(os.environ.get("MODEL_DIR", Path(__file__).parent.parent / "models")) / f"{name}.joblib")
+
+
+def model_or_503(name: str):
+    try:
+        return load_model(name)
+    except FileNotFoundError:
+        raise HTTPException(503, "model_not_trained") from None
 
 
 @app.get("/health")
@@ -45,11 +52,27 @@ def health() -> dict[str, str]:
 
 @app.post("/eta")
 def eta(request: EtaRequest) -> dict[str, list[float]]:
-    try:
-        model = eta_model()
-    except FileNotFoundError:
-        raise HTTPException(503, "model_not_trained") from None
+    model = model_or_503("eta")
     at = request.at or datetime.now(timezone.utc)
     rides = [Ride(at, t.start.lat, t.start.lon, t.end.lat, t.end.lon, t.distanceMeters, t.routeSeconds)
              for t in request.trips]
     return {"etaSeconds": predict(model, rides) if rides else []}
+
+
+class PastVisit(BaseModel):
+    place: str = Field(max_length=40)
+    at: datetime
+
+
+class SuggestRequest(BaseModel):
+    visits: list[PastVisit] = Field(max_length=200)
+    popular: dict[str, float] = Field(max_length=50)
+    at: datetime | None = None
+
+
+@app.post("/suggest")
+def suggest(request: SuggestRequest) -> dict[str, list[str]]:
+    """Orders opaque place keys; core knows what they stand for."""
+    model = model_or_503("suggest")
+    history = [Visit(v.place, v.at) for v in request.visits]
+    return {"places": rank(model, history, request.popular, request.at or datetime.now(timezone.utc))}

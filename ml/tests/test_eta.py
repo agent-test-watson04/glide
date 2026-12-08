@@ -34,7 +34,7 @@ def test_learns_the_pattern_and_serves_it(tmp_path, monkeypatch):
 
     joblib.dump(model, tmp_path / "eta.joblib")
     monkeypatch.setenv("MODEL_DIR", str(tmp_path))
-    main.eta_model.cache_clear()
+    main.load_model.cache_clear()
     leg = {"from": {"lat": 13.035, "lon": 80.23}, "to": {"lat": 13.04, "lon": 80.24},
            "distanceMeters": 2100, "routeSeconds": 300}
     reply = TestClient(main.app).post("/eta", json={"trips": [leg], "at": "2026-11-03T18:00:00+05:30"})
@@ -43,6 +43,6 @@ def test_learns_the_pattern_and_serves_it(tmp_path, monkeypatch):
 
 def test_says_so_when_untrained(tmp_path, monkeypatch):
     monkeypatch.setenv("MODEL_DIR", str(tmp_path))
-    main.eta_model.cache_clear()
+    main.load_model.cache_clear()
     assert TestClient(main.app).post("/eta", json={"trips": []}).status_code == 503
-    main.eta_model.cache_clear()
+    main.load_model.cache_clear()
