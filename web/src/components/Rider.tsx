@@ -1,8 +1,8 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useState } from 'react';
-import { api, ApiError, explain, finished, minutes, type Live, type Point, type Quote, rupees, type Suggestion, times, type Trip, type User } from '../lib/api';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { api, ApiError, explain, finished, minutes, type Live, type Point, type Quote, rupees, type SavedPlace, type Suggestion, times, type Trip, type User } from '../lib/api';
 import PlaceInput from './PlaceInput';
 
 const MapView = dynamic(() => import('./MapView'), { ssr: false, loading: () => <div className="map" /> });
@@ -19,6 +19,8 @@ const headline: Record<Trip['status'], string> = {
 };
 
 const none: Point[] = [];
+type SavedPlaceDraft = { label: string; address: string; lat: string; lng: string };
+const emptySavedPlace: SavedPlaceDraft = { label: '', address: '', lat: '', lng: '' };
 
 // Places carry extra fields, and the API rejects anything it does not expect.
 const stop = ({ lat, lon, name }: Point) => ({ lat, lon, name });
@@ -39,6 +41,10 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
   const [offline, setOffline] = useState(false);
   const [reconnect, setReconnect] = useState(0);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [savedPlaces, setSavedPlaces] = useState<SavedPlace[]>([]);
+  const [managingPlaces, setManagingPlaces] = useState(false);
+  const [placeDraft, setPlaceDraft] = useState<SavedPlaceDraft>(emptySavedPlace);
+  const [editingPlace, setEditingPlace] = useState<string>();
 
   // Shows the message, or signs out when the session has ended.
   const report = useCallback((problem: unknown) => {
@@ -51,11 +57,17 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
     setTrip(trips.find((t) => !finished(t.status)));
   }, []);
 
+  const refreshSavedPlaces = useCallback(async () => {
+    const result = await api<{ places: SavedPlace[] }>('core/saved-places');
+    setSavedPlaces(result.places);
+  }, []);
+
   useEffect(() => {
     api<{ segments: [Point, Point][] }>('dispatch/map').then((r) => setRoads(r.segments), report);
     api<{ places: Point[] }>('dispatch/places').then((r) => setPlaces(r.places), report);
+    refreshSavedPlaces().catch(report);
     resume().catch(report);
-  }, [report, resume]);
+  }, [report, refreshSavedPlaces, resume]);
 
   // Where they might be going, until they choose. Refreshed after each ride.
   const choosing = !trip && !dropoff;
@@ -156,6 +168,51 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
     setError('');
   }
 
+  function startNewSavedPlace() {
+    setEditingPlace(undefined);
+    setPlaceDraft(emptySavedPlace);
+  }
+
+  function editSavedPlace(place: SavedPlace) {
+    setEditingPlace(place.id);
+    setPlaceDraft({ label: place.label, address: place.address, lat: String(place.lat), lng: String(place.lng) });
+  }
+
+  function saveManagedPlace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void run(async () => {
+      const body = { label: placeDraft.label, address: placeDraft.address, lat: Number(placeDraft.lat), lng: Number(placeDraft.lng) };
+      if (editingPlace) {
+        const updated = await api<SavedPlace>(`core/saved-places/${editingPlace}`, body, 'PATCH');
+        setSavedPlaces((currentPlaces) => currentPlaces.map((place) => place.id === updated.id ? updated : place));
+      } else {
+        const created = await api<SavedPlace>('core/saved-places', body);
+        setSavedPlaces((currentPlaces) => [...currentPlaces, created]);
+      }
+      setPlaceDraft(emptySavedPlace);
+      setEditingPlace(undefined);
+    });
+  }
+
+  function deleteSavedPlace(id: string) {
+    void run(async () => {
+      await api<void>(`core/saved-places/${id}`, undefined, 'DELETE');
+      setSavedPlaces((currentPlaces) => currentPlaces.filter((place) => place.id !== id));
+      if (editingPlace === id) startNewSavedPlace();
+    });
+  }
+
+  function saveCompletedDropoff(event: FormEvent<HTMLFormElement>, point: Point) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    void run(async () => {
+      const created = await api<SavedPlace>('core/saved-places', {
+        label: values.get('label'), address: values.get('address'), lat: point.lat, lng: point.lon,
+      });
+      setSavedPlaces((currentPlaces) => [...currentPlaces, created]);
+    });
+  }
+
   const choose = (point: Point) => {
     setError('');
     const named = { ...point, name: point.name ?? 'Pinned location' };
@@ -176,13 +233,50 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
             Sign out ({user.name})
           </button>
         </header>
+        <button className="link" type="button" aria-expanded={managingPlaces} onClick={() => setManagingPlaces((open) => !open)}>
+          {managingPlaces ? 'Hide saved places' : `Saved places (${savedPlaces.length})`}
+        </button>
+
+        {managingPlaces && (
+          <section aria-label="Manage saved places">
+            <h2>Saved places</h2>
+            {savedPlaces.length > 0 && (
+              <ul className="suggestions">
+                {savedPlaces.map((place) => (
+                  <li key={place.id}>
+                    <div className="quote">
+                      <div><b>{place.label}</b><span>{place.address}</span></div>
+                      <div>
+                        <button className="link" type="button" onClick={() => editSavedPlace(place)}>Edit</button>
+                        <button className="link" type="button" disabled={busy} onClick={() => deleteSavedPlace(place.id)}>Delete</button>
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <form onSubmit={saveManagedPlace}>
+              <h3>{editingPlace ? 'Edit place' : 'Add a place'}</h3>
+              <input aria-label="Place label" placeholder="Name (for example, Home)" maxLength={30} required
+                value={placeDraft.label} onChange={(event) => setPlaceDraft({ ...placeDraft, label: event.target.value })} />
+              <input aria-label="Place address" placeholder="Address" required
+                value={placeDraft.address} onChange={(event) => setPlaceDraft({ ...placeDraft, address: event.target.value })} />
+              <input aria-label="Latitude" placeholder="Latitude" type="number" min={-90} max={90} step="any" required
+                value={placeDraft.lat} onChange={(event) => setPlaceDraft({ ...placeDraft, lat: event.target.value })} />
+              <input aria-label="Longitude" placeholder="Longitude" type="number" min={-180} max={180} step="any" required
+                value={placeDraft.lng} onChange={(event) => setPlaceDraft({ ...placeDraft, lng: event.target.value })} />
+              <button className="primary" disabled={busy}>{editingPlace ? 'Save changes' : 'Add saved place'}</button>
+              {editingPlace && <button className="secondary" type="button" onClick={startNewSavedPlace}>Cancel edit</button>}
+            </form>
+          </section>
+        )}
 
         {!current && (
           <>
             <h2>Where to?</h2>
-            <PlaceInput label="Pickup" value={pickup} places={places} active={field === 'pickup'}
+            <PlaceInput label="Pickup" value={pickup} places={places} savedPlaces={savedPlaces} active={field === 'pickup'}
               onFocus={() => setField('pickup')} onChange={(p) => { setPickup(p); setError(''); if (p) setField('dropoff'); }} />
-            <PlaceInput label="Destination" value={dropoff} places={places} active={field === 'dropoff'}
+            <PlaceInput label="Destination" value={dropoff} places={places} savedPlaces={savedPlaces} active={field === 'dropoff'}
               onFocus={() => setField('dropoff')} onChange={(p) => { setDropoff(p); setError(''); }} />
             <p className="hint">Search, or tap a road on the map.</p>
             {!dropoff && suggestions.length > 0 && (
@@ -230,6 +324,14 @@ export default function Rider({ user, onSignOut }: { user: User; onSignOut: () =
             )}
             <p className="journey">{current.pickup.name || 'Pickup'}<br />→ {current.dropoff.name || 'Destination'}</p>
             <p>Fare <b>{rupees(current.fare)}</b>{current.surgePercent > 100 && ` · busy ${times(current.surgePercent)}`}{current.status === 'completed' && ' · paid (demo payment)'}</p>
+            {current.status === 'completed' && !savedPlaces.some((place) => place.lat === current.dropoff.lat && place.lng === current.dropoff.lon) && (
+              <form onSubmit={(event) => saveCompletedDropoff(event, current.dropoff)}>
+                <h3>Save this destination?</h3>
+                <input name="label" aria-label="Saved place label" placeholder="Name (for example, Home)" maxLength={30} required />
+                <input name="address" aria-label="Saved place address" placeholder="Address" defaultValue={current.dropoff.name ?? ''} required />
+                <button className="secondary" disabled={busy}>Save place</button>
+              </form>
+            )}
             {offline && !finished(current.status) && <p className="hint">Reconnecting…</p>}
             {finished(current.status) ? (
               <button className="primary" onClick={reset}>{current.status === 'completed' ? 'Done' : 'Try again'}</button>

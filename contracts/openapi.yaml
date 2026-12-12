@@ -121,6 +121,38 @@ paths:
     get:
       summary: "core (rider): likely destinations; ?from=lat,lon leaves out where they are"
       responses: { "200": { description: "{ suggestions: [{lat, lon, name, source: history|popular}] } (max 4)" } }
+  /saved-places:
+    get:
+      summary: "core (rider): list only the signed-in rider's saved places"
+      responses:
+        "200": { description: "{ places: [{id, label, address, lat, lng}] }" }
+        "401": { description: not_signed_in }
+    post:
+      summary: "core (rider): save a private place (maximum 10 per rider)"
+      requestBody: { description: "{ label (1-30 characters), address, lat (-90..90), lng (-180..180) }" }
+      responses:
+        "201": { description: "SavedPlace {id, label, address, lat, lng}" }
+        "400": { description: "invalid_label, invalid_address, invalid_coordinates" }
+        "401": { description: not_signed_in }
+        "409": { description: "home_already_exists, work_already_exists, saved_places_limit" }
+  /saved-places/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      summary: "core (rider): replace a saved place owned by the signed-in rider"
+      requestBody: { description: "{ label, address, lat, lng }" }
+      responses:
+        "200": { description: "Updated SavedPlace {id, label, address, lat, lng}" }
+        "400": { description: "invalid_label, invalid_address, invalid_coordinates" }
+        "401": { description: not_signed_in }
+        "404": { description: saved_place_not_found (also when it belongs to another rider) }
+        "409": { description: "home_already_exists, work_already_exists, saved_place_conflict" }
+    delete:
+      summary: "core (rider): delete a saved place owned by the signed-in rider"
+      responses:
+        "204": { description: Deleted }
+        "401": { description: not_signed_in }
+        "404": { description: saved_place_not_found (also when it belongs to another rider) }
   /suggest:
     post:
       summary: "ml, called by core only: orders opaque place keys for one rider"
