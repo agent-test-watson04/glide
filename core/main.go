@@ -57,6 +57,7 @@ func newHandler(ctx context.Context, db *pgxpool.Pool, signer *auth.Signer, disp
 	mux.HandleFunc("GET /suggestions", signer.Require(auth.Rider, suggestions.list))
 	mux.HandleFunc("GET /health", httpx.Health(db.Ping))
 	users.routes(mux)
+	(&savedPlaces{db: db, signer: signer}).routes(mux)
 	(&trips{db: db, signer: signer, dispatch: dispatch, internalToken: internalToken}).routes(mux)
 	return mux, nil
 }

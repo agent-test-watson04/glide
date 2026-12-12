@@ -1,4 +1,5 @@
 export type Point = { lat: number; lon: number; name?: string };
+export type SavedPlace = { id: string; label: string; address: string; lat: number; lng: number };
 export type User = { id: string; email: string; name: string; role: 'rider' | 'driver' };
 export type Cell = { south: number; west: number; north: number; east: number; expected: number };
 export type Suggestion = Point & { source: 'history' | 'popular' };
@@ -53,6 +54,13 @@ const messages: Record<string, string> = {
   invalid_vehicle: 'Enter your car model and a plate of 4 to 12 characters.',
   plate_taken: 'That plate is already registered.',
   locations_unavailable: 'Cannot share your location right now.',
+  invalid_label: 'Use a place name between 1 and 30 characters.',
+  invalid_address: 'Enter an address for this place.',
+  invalid_coordinates: 'Enter valid coordinates for this place.',
+  home_already_exists: 'You already have a saved Home place.',
+  work_already_exists: 'You already have a saved Work place.',
+  saved_places_limit: 'You can save up to 10 places. Delete one to add another.',
+  saved_place_conflict: 'A saved place could not be added because it conflicts with another place.',
 };
 
 export const explain = (error: unknown) =>
